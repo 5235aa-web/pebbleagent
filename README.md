@@ -2,21 +2,33 @@
 
 <img src="assets/logo.png" alt="PEBBLE-AGENT" width="720">
 
-**A light,extensible desktop AI agent with tools, skills, MCP servers, a self-maintained code knowledge base, and cross-session memory.**
+**A light, extensible desktop AI agent with tools, skills, MCP servers, a self-maintained code knowledge base, and cross-session memory.**
 
-[![checks](https://img.shields.io/github/actions/workflow/status/5235aa-web/pebbleagent/checks.yml?style=flat-square&label=checks&labelColor=1f1f1f&color=00E676)](https://github.com/5235aa-web/pebbleagent/actions/workflows/checks.yml)
-[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-CE93D8?style=flat-square&labelColor=1f1f1f)](LICENSE)
-[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-44AAFF?style=flat-square&labelColor=1f1f1f)](https://www.python.org/)
-[![Vue 3](https://img.shields.io/badge/Vue-3-00E676?style=flat-square&labelColor=1f1f1f)](https://vuejs.org/)
-[![Tauri 2](https://img.shields.io/badge/Tauri-2-FF6699?style=flat-square&labelColor=1f1f1f)](https://tauri.app/)
-[![Platform: Windows](https://img.shields.io/badge/Platform-Windows-8A92A6?style=flat-square&labelColor=1f1f1f)](#)
-[![Platform: macOS](https://img.shields.io/badge/Platform-macOS-8A92A6?style=flat-square&labelColor=1f1f1f&logo=apple&logoColor=ffffff)](#)
+<p>
+  <a href="https://github.com/5235aa-web/pebbleagent/releases/latest"><img src="https://img.shields.io/github/v/release/5235aa-web/pebbleagent?style=flat-square&label=Release&labelColor=1f1f1f&color=00E676" alt="Latest Release" /></a>
+  <a href="https://github.com/5235aa-web/pebbleagent/releases/latest"><img src="https://img.shields.io/github/downloads/5235aa-web/pebbleagent/total?style=flat-square&label=Downloads&labelColor=1f1f1f&color=44AAFF" alt="Downloads" /></a>
+  <a href="https://github.com/5235aa-web/pebbleagent/actions/workflows/checks.yml"><img src="https://img.shields.io/github/actions/workflow/status/5235aa-web/pebbleagent/checks.yml?style=flat-square&label=checks&labelColor=1f1f1f&color=00E676" alt="checks" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-CE93D8?style=flat-square&labelColor=1f1f1f" alt="License: AGPL-3.0" /></a>
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.11%2B-44AAFF?style=flat-square&labelColor=1f1f1f" alt="Python 3.11+" /></a>
+  <a href="https://vuejs.org/"><img src="https://img.shields.io/badge/Vue-3-00E676?style=flat-square&labelColor=1f1f1f" alt="Vue 3" /></a>
+  <a href="https://tauri.app/"><img src="https://img.shields.io/badge/Tauri-2-FF6699?style=flat-square&labelColor=1f1f1f" alt="Tauri 2" /></a>
+  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20(Web)-8A92A6?style=flat-square&labelColor=1f1f1f" alt="Platform: Windows | macOS (Web)" />
+</p>
+
+<p>
+  <a href="https://github.com/5235aa-web/pebbleagent/releases/latest"><strong>Download Windows Installer (Bundled Backend, Ready to Run)</strong></a>
+  &nbsp;&middot;&nbsp;
+  <a href="#getting-started">Getting Started</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#option-2-run-web-ui-from-source-windows--macos">macOS Web UI</a>
+</p>
 
 </div>
 
-> **Platform support:** Windows 10/11 (64-bit) is the tested platform, and the only one that can build the desktop shell. The backend and the web UI also run on macOS, where the shell is unavailable because its Tauri sidecar management is written against Win32 APIs. Linux is untested.
->
-> <sub>macOS has not been run by the author, who has no Apple machine. It should work on MacOS theoretically — and if it does not, please open an issue.</sub>
+> **Platform support:**
+> - **Windows 10/11 (64-bit):** Fully supported for both the **Tauri 2 desktop app** (recommended via [Releases](https://github.com/5235aa-web/pebbleagent/releases/latest)) and Web UI source mode.
+> - **macOS:** Verified and running cleanly in **Web UI mode** (`start_backend.sh` + Vite frontend). Desktop shell bundling is currently Windows-only because sidecar management relies on Win32 APIs.
+> - **Linux:** Uses the same Python + Node Web UI workflow (untested).
 
 ## Features
 
@@ -63,18 +75,30 @@ flowchart LR
 
 ## Getting Started
 
-### Prerequisites
+### Option 1: Windows Desktop Installer (Recommended)
 
-- Windows 10/11 (64-bit) for the desktop shell, or macOS for web mode
-- Python 3.11+
-- Node.js 18+ (for the frontend and npx-based MCP servers)
-- Rust toolchain (only needed to build the desktop shell)
+The fastest way to use PebbleAgent on Windows — **no Python, Node.js, or Rust required**, as the Python backend is bundled directly inside the installer:
 
-### Run from source
+1. Download the latest Windows installer (`.exe`) from [**Releases**](https://github.com/5235aa-web/pebbleagent/releases/latest).
+2. Run the installer *(if Windows SmartScreen prompts for an unsigned build, click **More info → Run anyway**)* and launch **PebbleAgent**.
+3. Open **Settings** in the app to configure your LLM provider & API key (or edit `llm_providers.json` in `%USERPROFILE%\.pebble\`), choose a workspace folder, and start chatting.
+
+*(Note: Node.js is only needed later if you install `npx`-based MCP servers.)*
+
+---
+
+### Option 2: Run Web UI from Source (Windows & macOS)
+
+#### Prerequisites
+
+- **Python** 3.11+
+- **Node.js** 18+ (for the Vue frontend and optional `npx`-based MCP servers)
+
+#### 1. Clone & Install Dependencies
 
 ```bash
-git clone <your-repo-url>
-cd <repo-folder>
+git clone https://github.com/5235aa-web/pebbleagent.git
+cd pebbleagent
 
 pip install -r requirements.txt
 
@@ -83,76 +107,82 @@ npm install
 cd ..
 ```
 
-`requirements.txt` is the core set, enough to start the backend and chat. The
-optional set adds `pypdf` for reading PDF attachments, `psutil` for CPU/memory
-details and `playwright` for optional browser automation; install
-it with `pip install -r requirements-optional.txt`.
-
-Then launch both services with the provided script:
+`requirements.txt` includes everything needed to start the backend and chat. Optional extras (`pypdf` for PDF attachments, `psutil` for CPU/memory telemetry, and `playwright` for optional browser automation) can be installed with:
 
 ```bash
+pip install -r requirements-optional.txt
+```
+
+#### 2. Launch Backend + Web UI
+
+**On Windows (one-click script):**
+
+```bat
 start_gui.bat
 ```
 
 This starts the Python backend (`ws://127.0.0.1:19876`) and the Vite dev server (`http://localhost:5180`).
 
-On macOS the two services are started separately:
+**On macOS (verified Web UI workflow — two terminals):**
+
+Terminal 1 (Python backend):
 
 ```bash
 chmod +x start_backend.sh
 ./start_backend.sh
 ```
 
+Terminal 2 (Vite Web UI):
+
 ```bash
 cd frontend
 npm run dev
 ```
 
-Then open http://localhost:5180. The dev server injects the gateway token into the
-page, so nothing else has to be configured. The `powershell` tool is not offered on
-macOS; `execute_code` (`language="bash"`) covers shell execution. The desktop shell cannot be built
-there yet, so web mode is how it runs.
+Open **http://localhost:5180** in your browser. The dev server injects the gateway token automatically, so no extra configuration is needed. On macOS, `powershell` is omitted and `execute_code` (`language="bash"`) handles shell execution.
 
-To run the desktop shell in development instead, start the backend first and then:
+---
+
+### Option 3: Desktop Development & Installer Build (Windows Only)
+
+<details>
+<summary><strong>For developers: run Tauri in dev mode or build the Windows NSIS installer from source</strong></summary>
+
+> Requires the **Rust** toolchain. Sidecar management in `frontend/src-tauri/src/lib.rs` uses Win32 APIs, so the desktop shell builds on Windows only.
+
+To launch the Tauri shell in development mode, start the Python backend first (`start_backend.bat`) and then run:
 
 ```bash
 cd frontend
 npx tauri dev
 ```
 
-### Build the desktop app
+To package a standalone Windows installer:
 
-> **Just want to run it?** Windows users who want the app rather than the build
-> should grab the latest installer from
-> [Releases](https://github.com/5235aa-web/pebbleagent/releases/latest). It
-> already bundles the Python backend, so none of the steps below are needed.
-
-> This section is Windows-only. The sidecar management in
-> `frontend/src-tauri/src/lib.rs` is built on Win32 APIs, so the shell does not
-> compile on macOS. Web mode above needs none of it.
-
-1. Package the backend with PyInstaller:
+1. Bundle the Python backend with PyInstaller:
 
 ```bash
 pyinstaller pebble-backend.spec
 ```
 
-2. Copy the artifact next to the Tauri shell (sidecar naming requires the target triple):
+2. Copy the binary next to the Tauri shell with the Windows target triple:
 
-```bash
+```bat
 copy dist\pebble-backend.exe frontend\src-tauri\binaries\pebble-backend-x86_64-pc-windows-msvc.exe
 ```
 
-3. Build the desktop bundle:
+3. Build the Tauri bundle:
 
 ```bash
 cd frontend
 npx tauri build
 ```
 
+</details>
+
 ## Configuration
 
-All runtime data lives in `%USERPROFILE%\.pebble\` (override with the `PEBBLE_HOME` environment variable).
+All runtime data lives in `~/.pebble/` (`%USERPROFILE%\.pebble\` on Windows; override with the `PEBBLE_HOME` environment variable).
 
 - **LLM providers** — providers, API keys, models, and reasoning effort are configured in `llm_providers.json` or from the in-app settings.
 - **Skills** — bundled skills ship inside the app. Ask the agent to add one and it writes `~/.pebble/skills/<name>/SKILL.md`; a user skill with the same name overrides the bundled copy.
