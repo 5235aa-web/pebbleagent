@@ -688,6 +688,7 @@ function onEvent(ev: GatewayEvent) {
       const sid = String(p.session_id ?? '')
       if (sid && sessionState.activeId && sid !== sessionState.activeId) return
       files.changes = []
+      files.turns = []
       files.totalFiles = 0
       files.totalAdded = 0
       files.totalRemoved = 0

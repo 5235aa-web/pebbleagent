@@ -15,18 +15,17 @@
         <button
           type="button"
           class="fp-accept"
-          :class="{ arm: acceptArmed }"
-          :disabled="!files.changes.length"
-          :data-ftip="acceptArmed ? 'Click again to accept all changes' : 'Accept all pending changes'"
-          @click="onAcceptClick"
+          :disabled="!files.changes.length || accepting"
+          data-ftip="Accept all pending changes"
+          @click="acceptAll"
         >
-          {{ acceptArmed ? 'Confirm' : 'Accept' }}
+          {{ accepting ? 'Accepting…' : 'Accept' }}
         </button>
       </div>
 
       <!-- Vernier Ruler Timeline (Snapshots) -->
-      <div class="fp-ruler">
-        <div v-if="rulerTicks.length" class="fp-ruler-track">
+      <div v-if="files.changes.length && rulerTicks.length" class="fp-ruler">
+        <div class="fp-ruler-track">
           <div class="fp-ruler-line"></div>
           <button
             v-for="(s, idx) in rulerTicks"
@@ -78,7 +77,7 @@
     </header>
 
     <!-- 2. Subbar: By turn / By file + Inline Search -->
-    <div class="fp-subbar">
+    <div v-if="files.changes.length" class="fp-subbar">
       <template v-if="searchOpen">
         <div class="fp-search-inline">
           <input
@@ -338,8 +337,7 @@ const searchOpen = ref(false)
 const searchQuery = ref('')
 const activeTickId = ref<string | null>(null)
 const hoverTickId = ref<string | null>(null)
-const acceptArmed = ref(false)
-let acceptTimer: number | null = null
+const accepting = ref(false)
 
 const scopeOpen = ref(false)
 const rootDraft = ref('')
@@ -551,25 +549,6 @@ async function onRewindSnap(s: SnapshotRow): Promise<void> {
   if (activeTickId.value === s.id) activeTickId.value = null
 }
 
-function onAcceptClick(): void {
-  if (!files.changes.length) return
-  if (!acceptArmed.value) {
-    acceptArmed.value = true
-    if (acceptTimer !== null) window.clearTimeout(acceptTimer)
-    acceptTimer = window.setTimeout(() => {
-      acceptArmed.value = false
-      acceptTimer = null
-    }, 2800)
-    return
-  }
-  if (acceptTimer !== null) {
-    window.clearTimeout(acceptTimer)
-    acceptTimer = null
-  }
-  acceptArmed.value = false
-  void acceptAll()
-}
-
 function openSearch(): void {
   searchOpen.value = true
   void nextTick(() => searchInputEl.value?.focus())
@@ -643,7 +622,6 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGlobalKeydown)
-  if (acceptTimer !== null) window.clearTimeout(acceptTimer)
 })
 
 watch(
@@ -652,6 +630,20 @@ watch(
     for (const k of Object.keys(turnOpen)) delete turnOpen[k]
     activeTickId.value = null
     hoverTickId.value = null
+    void loadSnapshotList()
+  }
+)
+
+watch(
+  () => [files.changes.length, files.totalVersions],
+  ([len]) => {
+    if (!len) {
+      snapshots.value = []
+      activeTickId.value = null
+      hoverTickId.value = null
+      if (searchOpen.value) closeSearch()
+      return
+    }
     void loadSnapshotList()
   }
 )
@@ -686,7 +678,19 @@ async function revertOne(f: FileChange): Promise<void> {
 }
 
 async function acceptAll(): Promise<void> {
-  await acceptFileChanges()
+  if (!files.changes.length || accepting.value) return
+  accepting.value = true
+  try {
+    const ok = await acceptFileChanges()
+    if (ok) {
+      snapshots.value = []
+      activeTickId.value = null
+      hoverTickId.value = null
+      if (searchOpen.value) closeSearch()
+    }
+  } finally {
+    accepting.value = false
+  }
 }
 
 /* Keep unused helper references cleanly unused-free for vue-tsc */
