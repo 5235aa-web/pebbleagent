@@ -10,7 +10,7 @@
             </svg>
             Forwarded
           </span>
-          <span class="fwd-src" :title="payload.sourceTitle">from "{{ payload.sourceTitle }}"</span>
+          <span class="fwd-src" :data-ftip="payload.sourceTitle">from "{{ payload.sourceTitle }}"</span>
           <span class="fwd-count">{{ payload.count }} {{ payload.count === 1 ? 'msg' : 'msgs' }}</span>
         </div>
         <div class="fwd-hdr-right">
@@ -58,7 +58,7 @@
               >
                 <span class="fwd-tool-ico" v-html="toolIcon(tool.name)"></span>
                 <span class="fwd-tool-name">{{ tool.name }}</span>
-                <span v-if="tool.argHint" class="fwd-tool-arg" :title="tool.argHint">{{ tool.argHint }}</span>
+                <span v-if="tool.argHint" class="fwd-tool-arg" :data-ftip="tool.argHint">{{ tool.argHint }}</span>
                 <span class="fwd-tool-status" :class="'st-' + tool.status">{{ statusLabel(tool.status) }}</span>
                 <svg
                   v-if="tool.detail"

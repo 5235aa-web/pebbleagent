@@ -183,7 +183,7 @@ function previewChip(rawPath: string): string {
   clean = clean.replace(/^\/+/, '')
   const label = clean.split('/').filter(Boolean).pop() || clean
   return (
-    '<button type="button" class="pebble-file-chip" data-preview-file="' + escapeHtml(clean) + '" title="' + escapeHtml(clean) + '">' +
+    '<button type="button" class="pebble-file-chip" data-preview-file="' + escapeHtml(clean) + '" data-ftip="' + escapeHtml(clean) + '">' +
     '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2.5" y="4" width="19" height="13" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>' +
     '<span class="pfc-name">' + escapeHtml(label) + '</span>' +
     '<span class="pfc-act">Preview</span>' +
@@ -291,6 +291,7 @@ export function renderMarkdown(text: string, streaming = false): string {
 export type ToolState = 'streaming' | 'running' | 'completed' | 'failed' | 'cancelled'
 
 export interface ToolCallView {
+  id?: string
   name: string
   arg?: string
   status: ToolState

@@ -7,6 +7,15 @@ which is what the in-app update sheet shows before installing. Add the section
 before running `npm run release`; the release stops if it is missing, because a
 feed with empty notes tells the user nothing.
 
+## 1.4.1
+
+- Redesigned the right-dock Files panel (`FilesPane.vue`) with a minimalist open-paper layout, an interactive snapshot timeline ruler with hover preview and path dimming, `By turn` (`Turn #x`) / `By file` modes with inline filtering, flush horizontal-scrolling diffs, chat turn jump highlighting, a sticky Scope whitelist bar, and floating `data-ftip` tooltips (`FloatingTooltip.vue`).
+- Increased typography and spacing across the right-dock panels (`FilesPane.vue`, `UsagePane.vue`, `ContextPane.vue`, and `NotesPane.vue`) for clearer reading.
+- Extracted terminal and command execution tools (`powershell`, `execute_code`, `execute_shell`, `bash`, `shell`, `run_command`, `terminal`) out of folded process status bars into standalone clickable rows (`TerminalToolCard.vue`, `blocks.ts`, `StreamMessage.vue`), opening a live output drawer (`TerminalDrawer.vue`, `terminal.ts`, `wire.ts`) with real-time streaming output, elapsed timer, click-to-copy command, and process `Stop` (`abortToolCall`) support.
+
+## 1.4.0
+- icon change
+
 ## 1.3.9
 - Optimized multiple front-end experiences.
 

@@ -303,6 +303,11 @@ class ToolOrchestrator:
         
         # 标记为执行中
         self.set_in_progress(tool_id)
+        from .state.tool_runtime import register_tool_abort, clear_tool_abort
+        register_tool_abort(tool_id)
+        prev_tool_id = getattr(context, "current_tool_id", None)
+        if hasattr(context, "current_tool_id"):
+            context.current_tool_id = tool_id
         
         try:
             # 发送开始事件
@@ -326,7 +331,9 @@ class ToolOrchestrator:
             
             try:
                 output = await self.tool_executor.execute(tool_name, tool_args, context)
-                if output.startswith("Error:"):
+                if output.startswith("[Interrupted by user]"):
+                    status = "cancelled"
+                elif output.startswith("Error:"):
                     status = "failed"
                     error = output
             except Exception as e:
@@ -370,6 +377,9 @@ class ToolOrchestrator:
             return  # 不要 raise，否则 async for 会把已发送的事件吞掉
         
         finally:
+            if hasattr(context, "current_tool_id"):
+                context.current_tool_id = prev_tool_id
+            clear_tool_abort(tool_id)
             self.mark_complete(tool_id)
     
     async def _execute_tool_with_queue(

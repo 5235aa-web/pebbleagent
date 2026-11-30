@@ -36,7 +36,7 @@
               v-if="seg.summary.detail"
               class="proc-detail"
               :class="{ err: !seg.summary.isLive && seg.summary.failedCount > 0 }"
-              :title="seg.summary.detail"
+              :data-ftip="seg.summary.detail"
             >{{ seg.summary.detail }}</span>
             <svg class="proc-caret" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="9 6 15 12 9 18"/></svg>
           </button>
@@ -62,6 +62,12 @@
             </template>
           </div>
         </div>
+
+        <TerminalToolCard
+          v-else-if="seg.kind === 'terminal'"
+          :block-id="seg.block.id"
+          :call="seg.block.call"
+        />
 
         <template v-else>
           <div v-if="seg.block.kind === 'raw'" class="md">
@@ -104,6 +110,7 @@ import { copyMessage, deleteMessage } from '../data/wire'
 import { forwardState, isSelectableItem, isMessageSelected, toggleSelectMessage } from '../data/forward'
 import StreamCodeBlock from './StreamCodeBlock.vue'
 import StreamToolCard from './StreamToolCard.vue'
+import TerminalToolCard from './TerminalToolCard.vue'
 import MermaidCard from './MermaidCard.vue'
 import SvgCard from './SvgCard.vue'
 

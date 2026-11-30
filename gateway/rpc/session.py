@@ -468,7 +468,7 @@ def handle(ctx, method):
                 return {"id": rid, "result": {"files": [], "total_files": 0, "total_additions": 0, "total_deletions": 0}}
             records = manager.query_all_active()
             if not records:
-                return {"id": rid, "result": {"files": [], "total_files": 0, "total_additions": 0, "total_deletions": 0}}
+                return {"id": rid, "result": {"files": [], "turns": [], "total_files": 0, "total_additions": 0, "total_deletions": 0}}
             actual_project = getattr(manager, 'project_path', project_path)
             # 每个文件当前可回退的版本数（活跃快照条数）
             active_counts = {}
@@ -496,8 +496,74 @@ def handle(ctx, method):
                 })
             # 按路径排序
             files_out.sort(key=lambda f: f['relative_path'])
+
+            # 按用户消息轮次 (message_id) 分组，便于前端按轮次查看本轮涉及的文件改动
+            prompt_map = {}
+            try:
+                for msg in srv._session_store.get_messages(sid, limit=999999):
+                    if msg.get("role") == "user":
+                        mid = int(msg.get("id") or 0)
+                        if mid:
+                            raw_text = str(msg.get("text") or msg.get("content") or "").strip()
+                            first_line = next((ln.strip() for ln in raw_text.splitlines() if ln.strip()), "")
+                            prompt_map[mid] = (first_line[:72] + "…") if len(first_line) > 72 else first_line
+            except Exception:
+                prompt_map = {}
+
+            by_msg = {}
+            for r in records:
+                mid = int(getattr(r, "message_id", 0) or 0)
+                by_msg.setdefault(mid, []).append(r)
+
+            sorted_mids = sorted(
+                by_msg.keys(),
+                key=lambda m: (max((float(getattr(x, "created_at", 0) or 0) for x in by_msg[m]), default=0.0), m),
+            )
+            turn_index_map = {m: idx + 1 for idx, m in enumerate(sorted_mids)}
+
+            turns_out = []
+            for mid in reversed(sorted_mids):
+                t_records = by_msg[mid]
+                t_counts = {}
+                for r in t_records:
+                    if r.revert_status == 'active':
+                        key = srv._resolve_snapshot_path(r.relative_path, actual_project)
+                        t_counts[key] = t_counts.get(key, 0) + 1
+                t_diff = DiffEngine.compute_diff(t_records, actual_project)
+                t_files = []
+                t_add = 0
+                t_del = 0
+                for ch in t_diff.get('changes', []):
+                    a = sum(1 for h in ch.get('hunks', []) for l in h.get('lines', []) if l.get('prefix') == '+')
+                    d = sum(1 for h in ch.get('hunks', []) for l in h.get('lines', []) if l.get('prefix') == '-')
+                    t_add += a
+                    t_del += d
+                    fkey = srv._resolve_snapshot_path(ch['file'], actual_project)
+                    t_files.append({
+                        "relative_path": ch['file'],
+                        "status": ch['status'],
+                        "message": ch.get('message', ''),
+                        "added_lines": a,
+                        "removed_lines": d,
+                        "active_count": t_counts.get(fkey, 1),
+                    })
+                t_files.sort(key=lambda f: f['relative_path'])
+                if not t_files:
+                    continue
+                created_at = max((float(getattr(x, "created_at", 0) or 0) for x in t_records), default=0.0)
+                turns_out.append({
+                    "message_id": mid,
+                    "turn_index": turn_index_map.get(mid, 1),
+                    "prompt": prompt_map.get(mid, ""),
+                    "created_at": created_at,
+                    "files": t_files,
+                    "total_additions": t_add,
+                    "total_deletions": t_del,
+                })
+
             return {"id": rid, "result": {
             "files": files_out,
+            "turns": turns_out,
             "total_files": len(files_out),
             "total_additions": total_add,
             "total_deletions": total_del,
@@ -546,8 +612,11 @@ def handle(ctx, method):
                 return {"id": rid, "result": {"file": raw_path, "status": "error", "hunks": [], "message": "Snapshot manager not available"}}
             # 使用 manager 实例的 project_path，保证与快照记录一致
             actual_project = getattr(manager, 'project_path', project_path)
-            # 取所有活跃记录，只做完整路径相等匹配
+            # 取所有活跃记录，只做完整路径相等匹配；若指定 message_id 则只计算该轮快照的 diff
             all_records = manager.query_all_active()
+            req_msg_id = int(params.get("message_id") or 0)
+            if req_msg_id > 0:
+                all_records = [r for r in all_records if int(getattr(r, "message_id", 0) or 0) == req_msg_id]
             target_abs = srv._resolve_snapshot_path(raw_path, actual_project)
             matched = [r for r in all_records if srv._snapshot_record_matches(r, target_abs, actual_project)]
             if not matched:

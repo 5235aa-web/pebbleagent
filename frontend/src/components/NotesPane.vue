@@ -171,3 +171,92 @@ function cancelEdit(): void {
   editDraft.value = ''
 }
 </script>
+
+<style scoped>
+.nb-kicker {
+  font-size: 10.5px;
+  padding: 2px 5px;
+}
+.nb-title {
+  font-size: 13.5px;
+}
+.nb-title small {
+  font-size: 11.5px;
+}
+.nb-count {
+  font-size: 11.5px;
+}
+
+.note-row {
+  grid-template-columns: 44px minmax(0, 1fr) 22px;
+  padding: 9px 11px;
+}
+.nr-time {
+  font-size: 11px;
+}
+.nr-body {
+  font-size: 13px;
+  line-height: 1.62;
+}
+.nr-x {
+  width: 22px;
+  height: 22px;
+}
+
+.note-new textarea {
+  font-size: 13px;
+  line-height: 1.62;
+}
+.nnf-hint {
+  font-size: 11px;
+}
+
+.standing-text {
+  font-size: 13px;
+  line-height: 1.68;
+}
+.standing-card .nb-ta {
+  font-size: 13.5px;
+  line-height: 1.75;
+}
+.badge-soft {
+  font-size: 10.5px;
+  padding: 2px 7px;
+}
+
+.pnb-add {
+  height: 25px;
+  padding: 0 11px;
+  font-size: 11px;
+}
+.pnb-time {
+  font-size: 11px;
+}
+.pnb-ic {
+  width: 22px;
+  height: 22px;
+}
+.pnb-text,
+.pnb-ta {
+  font-size: 13.5px;
+  line-height: 1.72;
+}
+.pnb-act {
+  height: 27px;
+  padding: 0 13px;
+  font-size: 11.5px;
+}
+.pnb-empty-mark {
+  font-size: 10.5px;
+}
+.pnb-empty p {
+  font-size: 12px;
+  max-width: 250px;
+}
+
+.btn.btn-sm {
+  height: 27px;
+  padding: 0 11px;
+  font-size: 11.5px;
+}
+</style>

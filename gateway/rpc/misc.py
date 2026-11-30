@@ -325,6 +325,17 @@ def handle(ctx, method):
             return {"id": rid, "error": {"code": -32000, "message": "could not open the link"}}
         return {"id": rid, "result": {"success": True}}
 
+    # ==================== 终端工具手动中断 ====================
+
+    if method == "tool.abort":
+        tool_id = str(params.get("tool_id") or "").strip()
+        if not tool_id:
+            return {"id": rid, "error": {"code": -32000, "message": "tool_id required"}}
+        from agent_core.state.tool_runtime import request_tool_abort
+        aborted = request_tool_abort(tool_id)
+        logger.info(f"[Server] tool.abort tool_id={tool_id} matched={aborted}")
+        return {"id": rid, "result": {"ok": True, "aborted": aborted, "tool_id": tool_id}}
+
     # ==================== 文件变更面板 (File Changes) ====================
 
     return None

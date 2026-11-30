@@ -1123,6 +1123,11 @@ def handle_prompt_submit(
     user_msg_id, user_msg_uuid = _session_store.add_user_message(sid, text)
 
     async def run():
+        from agent_core.state.tool_runtime import register_output_sink, unregister_output_sink
+        register_output_sink(
+            sid,
+            lambda tool_id, chunk: write_event("tool.output", {"tool_id": tool_id, "chunk": chunk}),
+        )
         # 累积量必须在 try 之前初始化：流建立之前就可能抛错，异常分支仍要能
         # 安全取到已生成内容，并据此补写一条 interrupted 消息。
         full_content = ""
@@ -1176,7 +1181,7 @@ def handle_prompt_submit(
                     tool_output = event.get("output", "")
                     if status == "running":
                         write_event("tool.start", {"tool_id": tool_id, "name": tool_name, "args_text": tool_input})
-                    elif status in ("completed", "failed"):
+                    elif status in ("completed", "failed", "cancelled"):
                         ctx = tool_name
                         if tool_input:
                             ctx += f"({tool_input[:80]})"
@@ -1187,7 +1192,14 @@ def handle_prompt_submit(
                             _session_store.add_tool_message(sid, tool_name, ctx, tool_call_id=tcid, output=tool_output)
                         except Exception as _te:
                             logger.warning(f"[Server] Failed to save tool message for {sid}: {_te}")
-                        write_event("tool.complete", {"tool_id": tool_id, "name": tool_name, "result_text": tool_output, "error": tool_output if status == "failed" else None, "duration_s": event.get("duration", 0) / 1000})
+                        write_event("tool.complete", {
+                            "tool_id": tool_id,
+                            "name": tool_name,
+                            "status": status,
+                            "result_text": tool_output,
+                            "error": tool_output if status == "failed" else None,
+                            "duration_s": event.get("duration", 0) / 1000,
+                        })
                         if tool_name in ("write_file", "edit_file", "delete_file", "move_file") and status == "completed":
                             try:
                                 args = json.loads(tool_input) if tool_input else {}
@@ -1336,6 +1348,8 @@ def handle_prompt_submit(
                 "reasoning": full_reasoning,
                 "execution_order": tool_executions,
             })
+        finally:
+            unregister_output_sink(sid)
 
     if _ws_loop:
         future = asyncio.run_coroutine_threadsafe(run(), _ws_loop)

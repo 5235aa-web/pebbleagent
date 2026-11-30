@@ -250,3 +250,59 @@ const ledgerSub = computed(() => {
   return parts.length ? parts.join(' · ') : 'no entries yet'
 })
 </script>
+
+<style scoped>
+.section-h {
+  font-size: 12px;
+}
+.section-sub {
+  font-size: 12px;
+}
+
+.ctx-lr {
+  font-size: 12px;
+}
+.ctx-lr .v {
+  font-size: 12px;
+}
+
+.snap {
+  padding: 8px 10px;
+}
+.snap-ico {
+  width: 22px;
+  height: 22px;
+}
+.snap-ico svg {
+  width: 13px;
+  height: 13px;
+}
+.snap-title {
+  font-size: 12.5px;
+}
+.snap-sub {
+  font-size: 11px;
+  margin-top: 2px;
+}
+
+.skill-chip {
+  padding: 3px 9px;
+  font-size: 11.5px;
+}
+
+.change-row {
+  padding: 7px 2px;
+  font-size: 12px;
+}
+.ch-num {
+  font-size: 11px;
+}
+.ch-more {
+  font-size: 11.5px;
+}
+
+.ctx-total-num {
+  font-size: 13px;
+  padding: 3px 8px;
+}
+</style>

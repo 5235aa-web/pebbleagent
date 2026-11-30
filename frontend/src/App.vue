@@ -77,6 +77,9 @@
 
 <!-- TOASTS -->
 <ToastStack />
+
+<!-- GLOBAL CUSTOM TOOLTIP -->
+<FloatingTooltip />
 </template>
 
 <script setup lang="ts">
@@ -103,4 +106,5 @@ import MessageSearch from './components/MessageSearch.vue'
 import ConfirmSheet from './components/ConfirmSheet.vue'
 import ForwardSessionDialog from './components/ForwardSessionDialog.vue'
 import ToastStack from './components/ToastStack.vue'
+import FloatingTooltip from './components/FloatingTooltip.vue'
 </script>

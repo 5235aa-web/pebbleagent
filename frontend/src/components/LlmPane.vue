@@ -74,7 +74,7 @@
           <span v-if="selectedProvider.current" class="lm-pill ok">Active</span>
           <span v-else-if="!isProviderReady(selectedProvider)" class="lm-pill warn">Draft</span>
           <span v-else class="lm-pill">Standby</span>
-          <span v-if="selectedProvider.dirty" class="lm-dirty-dot" title="Unsaved changes"></span>
+          <span v-if="selectedProvider.dirty" class="lm-dirty-dot" data-ftip="Unsaved changes"></span>
         </div>
         <button
           type="button"
@@ -114,7 +114,7 @@
             <button
               type="button"
               class="lm-key-eye"
-              :title="showApiKey ? 'Hide key' : 'Show key'"
+              :data-ftip="showApiKey ? 'Hide key' : 'Show key'"
               @click="showApiKey = !showApiKey"
             >{{ showApiKey ? 'Hide' : 'Show' }}</button>
           </div>
@@ -137,7 +137,7 @@
           >
             <span class="lm-chip-dot" v-if="isActiveModel(m)"></span>
             <span class="lm-chip-txt">{{ m }}</span>
-            <button class="lm-mx" type="button" title="Remove model" @click.stop="removeModel(m)">&#215;</button>
+            <button class="lm-mx" type="button" data-ftip="Remove model" @click.stop="removeModel(m)">&#215;</button>
           </span>
         </div>
         <div class="lm-madd">

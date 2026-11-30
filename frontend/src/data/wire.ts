@@ -175,6 +175,14 @@ import { usage, files, mcp, ledger, context, llm, notes, pairing, search, image,
 import type { StreamItem } from './stream'
 import { renderUserBubble, nowClock, nowStamp, clockOf, escapeHtml, type AttachmentView, type ToolCallView, type ToolState } from './render'
 import { markPreviewChanged, mergePreviewComments, clearComments } from './preview'
+import {
+  appendTerminalOutput,
+  clearTerminalStopping,
+  isTerminalToolName,
+  noteTerminalStart,
+  resetTerminalState,
+  setTerminalStopping
+} from './terminal'
 import { fileSize as byteLabel, type WireAttachment } from './fileDrop'
 import { nextTick, reactive, watch } from 'vue'
 import { LiveBuilder, splitBlocks, type Block } from './blocks'
@@ -530,6 +538,13 @@ function onEvent(ev: GatewayEvent) {
       return
     }
 
+    case 'tool.output': {
+      const id = String(p.tool_id ?? '')
+      const chunk = String(p.chunk ?? '')
+      if (id && chunk) appendTerminalOutput(id, chunk)
+      return
+    }
+
     case 'tool.call_streaming':
     case 'tool.start':
     case 'tool.complete': {
@@ -539,20 +554,34 @@ function onEvent(ev: GatewayEvent) {
       const name = String(p.name ?? existing?.name ?? 'tool')
       if (ev.type === 'tool.complete') {
         const error = p.error ? String(p.error) : undefined
+        const rawStatus = String(p.status ?? '')
+        const status: ToolState =
+          rawStatus === 'cancelled'
+            ? 'cancelled'
+            : (error || rawStatus === 'failed')
+              ? 'failed'
+              : 'completed'
+        clearTerminalStopping(id)
         upsertTool(id, {
+          id,
           name,
           arg: existing?.arg,
-          status: (error ? 'failed' : 'completed') as ToolState,
+          input: existing?.input,
+          status,
           durationS: Number(p.duration_s) || existing?.durationS,
           output: p.result_text ? String(p.result_text) : existing?.output,
           error
         })
       } else {
-        const args = String(p.args_text ?? existing?.arg ?? '')
+        const args = String(p.args_text ?? existing?.input ?? existing?.arg ?? '')
         // tool.start carries the complete argument object; the streaming phase
         // usually carries half of it, so a failed parse just means "not yet".
         if (name === 'load_skill') noteLoadedSkill(args)
+        if (ev.type === 'tool.start' && isTerminalToolName(name)) {
+          noteTerminalStart(id)
+        }
         upsertTool(id, {
+          id,
           name,
           arg: args.length > 90 ? args.slice(0, 90) + '…' : args,
           status: (ev.type === 'tool.start' ? 'running' : 'streaming') as ToolState,
@@ -1048,6 +1077,7 @@ function buildHistory(messages: Array<Record<string, unknown>>, only?: CompactSe
           kind: 'tool',
           id: id + '-tool-' + tid,
           call: {
+            id: tid,
             name: String(info.name ?? 'tool'),
             arg: input.length > 90 ? input.slice(0, 90) + '\u2026' : input,
             status: mapToolStatus(String(info.status ?? '')),
@@ -1290,6 +1320,7 @@ export async function loadSession(sessionId: string): Promise<void> {
     // bookkeeping live in the same table but are not messages anyone sent.
     sessionState.messageCount = restored.filter(isConversationRow).length
     live = null
+    resetTerminalState()
     replaceStream(buildHistory(restored))
     /* Tool calls live inside block arrays now, not as standalone `role: 'tool'`
        rows, so counting message rows under-reported the session total. */
@@ -1369,6 +1400,7 @@ export async function deleteSession(id: string): Promise<boolean> {
       sessionState.activeId = ''
       streamState.sessionId = null
       live = null
+      resetTerminalState()
       clearStream()
       lastHistory = []
       lastPlan = emptyPlan
@@ -2794,8 +2826,7 @@ export async function refreshFileChanges(): Promise<void> {
   files.state = 'loading'
   try {
     const fc = await gateway.request<Record<string, unknown>>('session.file_changes', { session_id: sid })
-    const list = Array.isArray(fc.files) ? (fc.files as Array<Record<string, unknown>>) : []
-    files.changes = list.map(f => {
+    const mapFileRow = (f: Record<string, unknown>) => {
       const rel = String(f.relative_path ?? '')
       const cut = rel.lastIndexOf('/')
       const status = String(f.status ?? 'modify')
@@ -2810,7 +2841,19 @@ export async function refreshFileChanges(): Promise<void> {
         open: false,
         hunks: []
       }
-    })
+    }
+    const list = Array.isArray(fc.files) ? (fc.files as Array<Record<string, unknown>>) : []
+    files.changes = list.map(mapFileRow)
+    const rawTurns = Array.isArray(fc.turns) ? (fc.turns as Array<Record<string, unknown>>) : []
+    files.turns = rawTurns.map(t => ({
+      messageId: Number(t.message_id ?? 0),
+      turnIndex: Number(t.turn_index ?? 1),
+      prompt: String(t.prompt ?? ''),
+      createdAt: Number(t.created_at ?? 0),
+      files: Array.isArray(t.files) ? (t.files as Array<Record<string, unknown>>).map(mapFileRow) : [],
+      totalAdded: Number(t.total_additions ?? 0),
+      totalRemoved: Number(t.total_deletions ?? 0)
+    }))
     files.totalFiles = Number(fc.total_files ?? list.length)
     files.totalAdded = Number(fc.total_additions ?? 0)
     files.totalRemoved = Number(fc.total_deletions ?? 0)
@@ -2831,6 +2874,7 @@ export async function acceptFileChanges(): Promise<boolean> {
   try {
     await gateway.request('session.file_accept', { session_id: sid })
     files.changes = []
+    files.turns = []
     files.totalFiles = 0
     files.totalAdded = 0
     files.totalRemoved = 0
@@ -2861,6 +2905,7 @@ export async function revertFileChange(relativePath: string): Promise<{ ok: bool
     }
     files.totalFiles = files.changes.length
     files.totalVersions = files.changes.reduce((n, f) => n + f.versions, 0)
+    void refreshFileChanges()
     return { ok: true, remaining }
   } catch {
     return { ok: false, remaining: 0 }
@@ -3541,11 +3586,13 @@ export async function getMcpSecretStatus(server: string): Promise<Record<string,
 
 /* ---------------- session extras ---------------- */
 
-export async function fileDiff(relativePath: string): Promise<Array<Record<string, unknown>>> {
+export async function fileDiff(relativePath: string, messageId?: number): Promise<Array<Record<string, unknown>>> {
   if (!gateway.connected || !relativePath) return []
   const sid = streamState.sessionId || sessionState.activeId
   try {
-    const res = await gateway.request<{ hunks?: unknown; diff?: unknown }>('session.file_diff', { session_id: sid, relative_path: relativePath })
+    const payload: Record<string, unknown> = { session_id: sid, relative_path: relativePath }
+    if (messageId && messageId > 0) payload.message_id = messageId
+    const res = await gateway.request<{ hunks?: unknown; diff?: unknown }>('session.file_diff', payload)
     const raw = res?.hunks ?? res?.diff
     return Array.isArray(raw) ? (raw as Array<Record<string, unknown>>) : []
   } catch { return [] }
@@ -4050,6 +4097,33 @@ export async function openExternalUrl(raw: string): Promise<void> {
           : message || 'The gateway refused the link.',
       'warn'
     )
+  }
+}
+
+/** Requests manual termination of a single running terminal tool call without
+    cancelling the whole conversation turn; the backend kills the process tree
+    and returns a structured user-interrupted tool result back to the agent. */
+export async function abortToolCall(toolId: string): Promise<boolean> {
+  const id = String(toolId || '').trim()
+  if (!id) return false
+  setTerminalStopping(id, true)
+  try {
+    const res = await gateway.request<{ ok?: boolean; aborted?: boolean }>('tool.abort', {
+      tool_id: id,
+      session_id: streamState.sessionId
+    })
+    if (res?.aborted) {
+      toast('Interrupt sent', 'Stopping terminal process and notifying the agent.', 'warn')
+      return true
+    }
+    clearTerminalStopping(id)
+    toast('Already finished', 'This terminal command is no longer running.', 'warn')
+    return false
+  } catch (error) {
+    clearTerminalStopping(id)
+    const msg = error instanceof Error ? error.message : 'Abort request failed'
+    toast('Interrupt failed', msg, 'err')
+    return false
   }
 }
 

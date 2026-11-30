@@ -16,7 +16,7 @@
           <span class="sep"></span>
           <span id="islandTimer">{{ elapsedClock }}</span>
         </span>
-        <span class="island-conn" :class="{ off: !online }" :title="online ? 'Gateway connected' : 'Gateway offline'">
+        <span class="island-conn" :class="{ off: !online }" :data-ftip="online ? 'Gateway connected' : 'Gateway offline'">
           <i class="ic-dot"></i>{{ online ? 'connected' : 'offline' }}
         </span>
 

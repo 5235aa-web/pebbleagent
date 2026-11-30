@@ -5,14 +5,44 @@ import logging
 import os
 import signal
 import subprocess
+import threading
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 
 from ..code_destructive_guard import scan_code_for_destructive_behavior
 from ..query_state_machine import ToolExecutionContext
+from ..state.tool_runtime import emit_tool_output, is_tool_aborted
 
 logger = logging.getLogger(__name__)
+
+
+class ToolUserAbortedError(Exception):
+    """Raised when the user manually aborts a single running terminal tool."""
+
+    def __init__(self, stdout: str = "", stderr: str = ""):
+        super().__init__("Aborted by user")
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+def _format_user_abort_message(stdout: str, stderr: str) -> str:
+    parts: List[str] = []
+    if stdout and stdout.strip():
+        parts.append(stdout.rstrip())
+    if stderr and stderr.strip():
+        parts.append(f"[Error]: {stderr.rstrip()}")
+    partial = "\n".join(parts).strip()
+    if len(partial) > 4000:
+        partial = "...(truncated)...\n" + partial[-4000:]
+    header = (
+        "[Interrupted by user] The user manually terminated this terminal command while it was running.\n"
+        "Do NOT automatically retry the same command. Inspect the partial output below, summarize what happened, "
+        "or ask the user how they want to proceed."
+    )
+    if partial:
+        return f"{header}\n\n[Partial Output]:\n{partial}"
+    return f"{header}\n\n[Partial Output]: (none)"
 
 
 
@@ -65,13 +95,15 @@ class ExecutionToolsMixin:
         cwd: Optional[str] = None,
         shell: bool = False,
     ) -> tuple[int, str, str]:
-        """以可取消的方式运行子进程
+        """以可取消、流式输出的方式运行子进程
 
-        读取必须从进程启动时就开始。stdout/stderr 是管道，写满缓冲区
-        （Windows 上约 4KB）后子进程会阻塞在 write 上、永远不会退出；
-        以前只 poll() 再事后 communicate()，任何输出超过缓冲区的命令都会
-        一直挂到超时。communicate() 放在线程里立即启动，由它持续排空管道。
+        双线程持续排空 stdout/stderr 管道（防止 Windows 4KB 缓冲写满阻塞），
+        并按约 80ms 节流推送增量日志到前端；同时支持：
+        - context.cancel_event（整轮对话取消 -> raise CancelledError）
+        - tool_runtime.is_tool_aborted(tool_id)（用户手动中断当前终端 -> raise ToolUserAbortedError）
         """
+        import codecs
+
         popen_kwargs: Dict[str, Any] = {
             "stdout": subprocess.PIPE,
             "stderr": subprocess.PIPE,
@@ -84,28 +116,95 @@ class ExecutionToolsMixin:
 
         process = subprocess.Popen(command, **popen_kwargs)
         start_time = time.time()
-        reader = asyncio.ensure_future(asyncio.to_thread(process.communicate))
+        session_id = getattr(context, "conversation_uuid", None) if context is not None else None
+        tool_id = getattr(context, "current_tool_id", None) if context is not None else None
+
+        stdout_parts: List[str] = []
+        stderr_parts: List[str] = []
+        live_buf: List[str] = []
+        buf_lock = threading.Lock()
+
+        def _drain(pipe, sink: List[str]) -> None:
+            if pipe is None:
+                return
+            decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+            try:
+                while True:
+                    raw = pipe.read(4096)
+                    if not raw:
+                        break
+                    text = decoder.decode(raw, final=False)
+                    if text:
+                        with buf_lock:
+                            sink.append(text)
+                            if session_id and tool_id:
+                                live_buf.append(text)
+                tail = decoder.decode(b"", final=True)
+                if tail:
+                    with buf_lock:
+                        sink.append(tail)
+                        if session_id and tool_id:
+                            live_buf.append(tail)
+            except Exception:
+                pass
+            finally:
+                try:
+                    pipe.close()
+                except Exception:
+                    pass
+
+        def _flush_live() -> None:
+            if not session_id or not tool_id:
+                return
+            with buf_lock:
+                if not live_buf:
+                    return
+                chunk = "".join(live_buf)
+                live_buf.clear()
+            emit_tool_output(session_id, tool_id, chunk)
+
+        t_out = threading.Thread(target=_drain, args=(process.stdout, stdout_parts), daemon=True)
+        t_err = threading.Thread(target=_drain, args=(process.stderr, stderr_parts), daemon=True)
+        t_out.start()
+        t_err.start()
+
+        async def _join_readers(wait_sec: float = 0.6) -> None:
+            await asyncio.to_thread(t_out.join, wait_sec)
+            await asyncio.to_thread(t_err.join, wait_sec)
+            _flush_live()
+
         try:
             while True:
+                _flush_live()
+
                 if context is not None and context.cancel_event.is_set():
                     logger.info(f"[ToolExecutor] Cancelling subprocess pid={process.pid}")
                     await self._terminate_process(process)
-                    await self._settle_reader(reader)
+                    await _join_readers(0.5)
                     raise asyncio.CancelledError()
 
-                done, _ = await asyncio.wait({reader}, timeout=0.1)
-                if reader in done:
-                    stdout, stderr = reader.result()
-                    return (
-                        process.returncode or 0,
-                        stdout.decode("utf-8", errors="replace") if stdout else "",
-                        stderr.decode("utf-8", errors="replace") if stderr else "",
-                    )
+                if tool_id and is_tool_aborted(tool_id):
+                    logger.info(f"[ToolExecutor] User aborted terminal tool={tool_id} pid={process.pid}")
+                    await self._terminate_process(process)
+                    await _join_readers(0.6)
+                    with buf_lock:
+                        out_text = "".join(stdout_parts)
+                        err_text = "".join(stderr_parts)
+                    raise ToolUserAbortedError(out_text, err_text)
+
+                if process.poll() is not None:
+                    await _join_readers(1.0)
+                    with buf_lock:
+                        out_text = "".join(stdout_parts)
+                        err_text = "".join(stderr_parts)
+                    return (process.returncode or 0, out_text, err_text)
 
                 if time.time() - start_time > timeout:
                     await self._terminate_process(process)
-                    await self._settle_reader(reader)
+                    await _join_readers(0.5)
                     raise asyncio.TimeoutError()
+
+                await asyncio.sleep(0.08)
         except asyncio.CancelledError:
             await self._terminate_process(process)
             raise
@@ -185,6 +284,8 @@ class ExecutionToolsMixin:
                 return stdout or "Success (no output)"
             return f"Error: {stderr}"
 
+        except ToolUserAbortedError as aborted:
+            return _format_user_abort_message(aborted.stdout, aborted.stderr)
         except asyncio.CancelledError:
             raise
         except asyncio.TimeoutError:
@@ -257,6 +358,8 @@ class ExecutionToolsMixin:
             
             return output.strip() or "Command completed with no output"
         
+        except ToolUserAbortedError as aborted:
+            return _format_user_abort_message(aborted.stdout, aborted.stderr)
         except asyncio.CancelledError:
             raise
         except asyncio.TimeoutError:

@@ -1,99 +1,431 @@
 <template>
-        <div class="dr-pane on" data-pane="files">
-          <div class="section-h">snapshots <span class="sh-note">{{ snapshotNote }}</span></div>
-          <div class="tl">
-            <div
-              v-for="(s, i) in visibleSnapshots"
-              :key="s.id"
-              class="tl-row"
-              :class="{ now: i === 0 && !s.reverted, base: i === visibleSnapshots.length - 1 && !hiddenSnapshots }"
-            >
-              <span class="tl-dot"></span>
-              <div class="tl-main">
-                <div class="tl-t">
-                  <span v-if="(s.count ?? 1) > 1" class="tl-mult">×{{ s.count }}</span>
-                  before {{ s.tool || 'edit' }}
-                </div>
-                <div class="tl-m">{{ s.files }} file{{ s.files === 1 ? '' : 's' }} · {{ s.reverted ? 'reverted' : 'revertable' }}</div>
-              </div>
-              <span class="tl-time">{{ clock(s.createdAt) }}</span>
-              <button v-if="!s.reverted" class="tl-rev tip" data-tip="Revert to this snapshot" @click="revertSnapshot(s)">
-                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="1 4 1 10 7 10"/><path d="M3.5 15a9 9 0 1 0 2.1-9.4L1 10"/></svg>
-              </button>
-              <span v-else class="tl-rev off"></span>
-            </div>
-            <button v-if="hiddenSnapshots && !showAllSnapshots" class="tl-more" @click="showAllSnapshots = true">
-              show {{ hiddenSnapshots }} earlier
-            </button>
-            <button v-else-if="showAllSnapshots && hiddenSnapshots" class="tl-more" @click="showAllSnapshots = false">
-              collapse
-            </button>
-            <div v-if="!snapshots.length" class="tl-row base">
-              <span class="tl-dot"></span>
-              <div class="tl-main">
-                <div class="tl-t">session start</div>
-                <div class="tl-m">{{ snapshotLoaded ? 'no snapshots yet' : 'loading…' }}</div>
-              </div>
-              <span class="tl-time">—</span>
-              <span class="tl-rev off"></span>
-            </div>
-          </div>
+  <div ref="paneEl" class="dr-pane on fp-root" data-pane="files">
+    <!-- 1. Editorial Header + Vernier Ruler -->
+    <header class="fp-head">
+      <div class="fp-head-row">
+        <div class="fp-title">
+          <span class="fp-num">{{ String(files.totalFiles).padStart(2, '0') }}</span>
+          <span class="fp-word">{{ files.totalFiles === 1 ? 'file' : 'files' }}</span>
+          <span v-if="files.totalAdded || files.totalRemoved" class="fp-delta">
+            <span v-if="files.totalAdded" class="a">+{{ files.totalAdded.toLocaleString() }}</span>
+            <span v-if="files.totalRemoved" class="d">&minus;{{ files.totalRemoved.toLocaleString() }}</span>
+          </span>
+        </div>
 
+        <button
+          type="button"
+          class="fp-accept"
+          :class="{ arm: acceptArmed }"
+          :disabled="!files.changes.length"
+          :data-ftip="acceptArmed ? 'Click again to accept all changes' : 'Accept all pending changes'"
+          @click="onAcceptClick"
+        >
+          {{ acceptArmed ? 'Confirm' : 'Accept' }}
+        </button>
+      </div>
 
+      <!-- Vernier Ruler Timeline (Snapshots) -->
+      <div class="fp-ruler">
+        <div v-if="rulerTicks.length" class="fp-ruler-track">
+          <div class="fp-ruler-line"></div>
+          <button
+            v-for="(s, idx) in rulerTicks"
+            :key="s.id"
+            type="button"
+            class="fp-tick"
+            :class="{
+              now: idx === rulerTicks.length - 1 && !s.reverted,
+              on: activeTickId === s.id,
+              reverted: s.reverted
+            }"
+            :data-ftip="`before ${s.tool || 'edit'}${(s.count ?? 1) > 1 ? ' ×' + s.count : ''} · ${s.files} file${s.files === 1 ? '' : 's'} · ${clock(s.createdAt)}`"
+            @mouseenter="hoverTickId = s.id"
+            @mouseleave="hoverTickId = null"
+            @click="toggleTick(s.id)"
+          >
+            <span class="fp-tick-mark"></span>
+          </button>
+        </div>
 
-
-          <div class="section-h">files changed <span class="sh-note">{{ files.totalFiles }} files · {{ files.totalVersions }} versions</span>
-            <button class="sh-act" id="chgAccept" @click="acceptAll">Accept all</button>
-          </div>
-          <div class="chg-list" id="chgList">
-            <div class="tl-row base" v-if="!files.changes.length">
-              <span class="tl-dot"></span>
-              <div class="tl-main">
-                <div class="tl-t">no changes</div>
-                <div class="tl-m">{{ files.state === 'ok' ? 'no file edited in this session' : files.state === 'failed' ? 'could not read the change list' : 'loading…' }}</div>
-              </div>
-              <span class="tl-time">—</span>
-              <span class="tl-rev off"></span>
-            </div>
-            <div class="chg" v-for="(f, i) in files.changes" :key="i" :class="{ open: f.open }">
-              <button class="chg-row" @click="toggleDiff(f)">
-                <span class="chg-st" :class="f.status">{{ stLetter(f.status) }}</span>
-                <span class="chg-path"><span class="chg-dir">{{ f.dir }}</span>{{ f.base }}</span>
-                <span class="chg-ver">{{ f.versions }}v</span>
-                <span class="chg-num"><b class="up" v-if="f.added">+{{ f.added.toLocaleString() }}</b><b class="down" v-if="f.removed">-{{ f.removed.toLocaleString() }}</b></span>
-                <span class="chg-rev tip" data-tip="Revert" @click.stop="revertOne(f)">&#8634;</span>
-              </button>
-              <div class="chg-diff" v-if="f.open && f.hunks.length">
-                <template v-for="(h, hi) in f.hunks" :key="hi">
-                  <div class="cd-hunk">{{ h.header }}</div>
-                  <div class="cd-line" :class="l.prefix === '+' ? 'add' : 'del'" v-for="(l, li) in h.lines" :key="li"><i>{{ l.prefix }}</i>{{ l.text }}</div>
-                </template>
-              </div>
-            </div>
-          </div>
-          <div class="section-h">whitelisted paths
-            <button class="sh-act" data-sheet="sheet-paths">Edit</button>
-          </div>
-          <div class="section-sub">up to 5 paths the LLM can access</div>
-          <div class="snap" v-for="(p, i) in files.paths" :key="i">
-            <span class="snap-ico">
-              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+        <div class="fp-ruler-caption">
+          <template v-if="shownSnap">
+            <span class="fp-cap-main">
+              <b>{{ (shownSnap.count ?? 1) > 1 ? `×${shownSnap.count} ` : '' }}before {{ shownSnap.tool || 'edit' }}</b>
+              <span> · {{ shownSnap.files }}f · {{ clock(shownSnap.createdAt) }}</span>
+              <button
+                v-if="activeTickId"
+                type="button"
+                class="fp-ghost-btn"
+                data-ftip="Show all files"
+                @click="activeTickId = null"
+              >all</button>
             </span>
-            <div class="snap-main">
-              <div class="snap-title">{{ p.path }}</div>
-              <div class="snap-sub">{{ p.mode }}</div>
+            <button
+              v-if="!shownSnap.reverted"
+              type="button"
+              class="fp-rewind-btn"
+              data-ftip="Revert to this snapshot"
+              @click="onRewindSnap(shownSnap)"
+            >&#8634; rewind</button>
+            <span v-else class="fp-cap-muted">reverted</span>
+          </template>
+          <template v-else>
+            <span class="fp-cap-muted">{{ snapshotLoaded ? 'session start · no snapshots yet' : 'loading snapshots…' }}</span>
+            <span class="fp-cap-muted">—</span>
+          </template>
+        </div>
+      </div>
+    </header>
+
+    <!-- 2. Subbar: By turn / By file + Inline Search -->
+    <div class="fp-subbar">
+      <template v-if="searchOpen">
+        <div class="fp-search-inline">
+          <input
+            ref="searchInputEl"
+            v-model="searchQuery"
+            type="text"
+            placeholder="Filter filename or path…"
+            @keydown.escape.prevent="closeSearch"
+          />
+          <button type="button" class="fp-ghost-btn" data-ftip="Close filter (Esc)" @click="closeSearch">esc</button>
+        </div>
+      </template>
+      <template v-else>
+        <div class="fp-mode-tabs" role="group" aria-label="Change view mode">
+          <button type="button" class="fp-mode-tab" :class="{ on: viewMode === 'turn' }" @click="viewMode = 'turn'">By turn</button>
+          <button type="button" class="fp-mode-tab" :class="{ on: viewMode === 'all' }" @click="viewMode = 'all'">By file</button>
+        </div>
+        <button
+          type="button"
+          class="fp-search-btn"
+          data-ftip="Filter files (/)"
+          aria-label="Filter files"
+          @click="openSearch"
+        >
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="11" cy="11" r="7.5"/><line x1="20" y1="20" x2="16.4" y2="16.4"/></svg>
+        </button>
+      </template>
+    </div>
+
+    <!-- 3. Open Paper File List -->
+    <div class="fp-list">
+      <div v-if="!files.changes.length" class="fp-empty">
+        <div class="fp-empty-ring"></div>
+        <div class="fp-empty-title">No changes</div>
+        <div class="fp-empty-sub">
+          {{ files.state === 'ok' ? 'no file edited in this session' : files.state === 'failed' ? 'could not read the change list' : 'loading…' }}
+        </div>
+      </div>
+
+      <!-- By turn view -->
+      <template v-else-if="viewMode === 'turn' && files.turns.length">
+        <div v-if="!filteredTurns.length" class="fp-empty">
+          <div class="fp-empty-title">No matching files</div>
+          <div class="fp-empty-sub">clear filter to see all edits</div>
+        </div>
+
+        <div v-for="(t, ti) in filteredTurns" :key="t.messageId || ti" class="fp-turn">
+          <div class="fp-turn-sep" @click="toggleTurn(t, ti)">
+            <span class="fp-turn-title">
+              <b>Turn #{{ t.turnIndex }}</b>
+            </span>
+            <div class="fp-turn-acts">
+              <button
+                v-if="t.messageId > 0"
+                type="button"
+                class="fp-turn-act"
+                data-ftip="Locate turn in chat"
+                @click.stop="locateTurn(t, ti)"
+              >&#8599;</button>
+              <button
+                v-if="t.messageId > 0"
+                type="button"
+                class="fp-turn-act"
+                data-ftip="Revert this turn"
+                @click.stop="revertTurn(t)"
+              >&#8634; turn</button>
             </div>
+          </div>
+
+          <template v-if="isTurnOpen(t, ti)">
+            <div
+              v-for="(f, fi) in t.files"
+              :key="f.path + '-' + fi"
+              class="fp-item"
+              :class="[f.status, { open: f.open, dim: isFileDimmed(f.path) }]"
+            >
+              <button type="button" class="fp-row" @click="toggleDiff(f, t.messageId)">
+                <span class="fp-glyph" :class="f.status" v-html="fileGlyph(f.base, 'file', 15)"></span>
+                <div class="fp-meta">
+                  <div class="fp-name-line">
+                    <span class="fp-name">{{ f.base }}</span>
+                    <span v-if="f.status === 'add'" class="fp-tag-new">new</span>
+                  </div>
+                  <div class="fp-dir" :data-ftip="f.path">{{ f.dir || 'root' }}</div>
+                </div>
+                <div class="fp-right">
+                  <span class="fp-nums">
+                    <span v-if="f.added" class="a">+{{ f.added.toLocaleString() }}</span>
+                    <span v-if="f.removed" class="d">&minus;{{ f.removed.toLocaleString() }}</span>
+                  </span>
+                  <span class="fp-ver">{{ f.versions }}v</span>
+                  <span
+                    class="fp-rev"
+                    :data-ftip="f.versions > 1 ? `Step back 1 version (v${f.versions} → v${f.versions - 1})` : `Revert ${f.base}`"
+                    @click.stop="revertOne(f)"
+                  >&#8634;</span>
+                </div>
+              </button>
+              <div class="fp-rule"></div>
+
+              <div v-if="f.open" class="fp-diff">
+                <div v-if="f.hunks.length" class="fp-diff-scroll">
+                  <template v-for="(h, hi) in f.hunks" :key="hi">
+                    <div class="fp-dh">{{ h.header }}</div>
+                    <div
+                      v-for="(l, li) in h.lines"
+                      :key="li"
+                      class="fp-dl"
+                      :class="l.prefix === '+' ? 'add' : l.prefix === '-' ? 'del' : ''"
+                    >
+                      <span class="fp-dl-sign">{{ l.prefix }}</span>
+                      <span class="fp-dl-txt">{{ l.text }}</span>
+                    </div>
+                  </template>
+                </div>
+                <div v-else class="fp-diff-empty">no text diff</div>
+              </div>
+            </div>
+          </template>
+        </div>
+      </template>
+
+      <!-- By file (flat session) view -->
+      <template v-else>
+        <div v-if="!filteredChanges.length" class="fp-empty">
+          <div class="fp-empty-title">No matching files</div>
+          <div class="fp-empty-sub">clear filter to see all edits</div>
+        </div>
+
+        <div
+          v-for="(f, i) in filteredChanges"
+          :key="f.path + '-' + i"
+          class="fp-item"
+          :class="[f.status, { open: f.open, dim: isFileDimmed(f.path) }]"
+        >
+          <button type="button" class="fp-row" @click="toggleDiff(f)">
+            <span class="fp-glyph" :class="f.status" v-html="fileGlyph(f.base, 'file', 15)"></span>
+            <div class="fp-meta">
+              <div class="fp-name-line">
+                <span class="fp-name">{{ f.base }}</span>
+                <span v-if="f.status === 'add'" class="fp-tag-new">new</span>
+              </div>
+              <div class="fp-dir" :data-ftip="f.path">{{ f.dir || 'root' }}</div>
+            </div>
+            <div class="fp-right">
+              <span class="fp-nums">
+                <span v-if="f.added" class="a">+{{ f.added.toLocaleString() }}</span>
+                <span v-if="f.removed" class="d">&minus;{{ f.removed.toLocaleString() }}</span>
+              </span>
+              <span class="fp-ver">{{ f.versions }}v</span>
+              <span
+                class="fp-rev"
+                :data-ftip="f.versions > 1 ? `Step back 1 version (v${f.versions} → v${f.versions - 1})` : `Revert ${f.base}`"
+                @click.stop="revertOne(f)"
+              >&#8634;</span>
+            </div>
+          </button>
+          <div class="fp-rule"></div>
+
+          <div v-if="f.open" class="fp-diff">
+            <div v-if="f.hunks.length" class="fp-diff-scroll">
+              <template v-for="(h, hi) in f.hunks" :key="hi">
+                <div class="fp-dh">{{ h.header }}</div>
+                <div
+                  v-for="(l, li) in h.lines"
+                  :key="li"
+                  class="fp-dl"
+                  :class="l.prefix === '+' ? 'add' : l.prefix === '-' ? 'del' : ''"
+                >
+                  <span class="fp-dl-sign">{{ l.prefix }}</span>
+                  <span class="fp-dl-txt">{{ l.text }}</span>
+                </div>
+              </template>
+            </div>
+            <div v-else class="fp-diff-empty">no text diff</div>
           </div>
         </div>
+      </template>
+    </div>
+
+    <!-- 4. Bottom Margin Seal (Whitelisted Roots) -->
+    <footer class="fp-scope">
+      <button type="button" class="fp-scope-bar" @click="scopeOpen = !scopeOpen">
+        <span class="fp-scope-left">
+          <i class="fp-scope-dot" :class="{ warn: files.rejected.length > 0 }"></i>
+          <span>Scope · <b>{{ files.paths.length }}/5</b> roots</span>
+        </span>
+        <span class="fp-scope-act">
+          {{ scopeOpen ? 'Done' : files.rejected.length ? `${files.rejected.length} invalid` : 'Edit' }}
+        </span>
+      </button>
+
+      <div v-if="scopeOpen" class="fp-scope-sheet">
+        <div v-if="!files.paths.length" class="fp-root-empty">
+          no root yet · tool writes are scoped to these paths
+        </div>
+
+        <div v-for="(p, i) in files.paths" :key="p.path" class="fp-root-row">
+          <span class="fp-root-path" :data-ftip="`${p.path} (${p.mode})`">{{ p.path }}</span>
+          <div class="fp-root-acts">
+            <button type="button" class="fp-root-btn" @click="startEditRoot(i)">edit</button>
+            <button type="button" class="fp-root-btn del" @click="removeRoot(p.path)">remove</button>
+          </div>
+        </div>
+
+        <div v-if="files.rejected.length" class="fp-rej-note">
+          <span :data-ftip="files.rejected.map(r => `${r.path}: ${r.reason}`).join('\n')">
+            invalid: {{ files.rejected.map(r => r.path).join(', ') }}
+          </span>
+          <button type="button" @click="purgeRejected">purge</button>
+        </div>
+
+        <div class="fp-root-input">
+          <input
+            v-model="rootDraft"
+            type="text"
+            :placeholder="editingRoot >= 0 ? 'Replace path…' : 'Add allowed path…'"
+            @keydown.enter.prevent="submitRoot"
+          />
+          <button v-if="editingRoot >= 0" type="button" class="fp-ghost-btn" @click="cancelEditRoot">cancel</button>
+          <button type="button" class="fp-root-add" @click="submitRoot">{{ editingRoot >= 0 ? 'Save' : 'Add' }}</button>
+        </div>
+      </div>
+    </footer>
+  </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { files, type DiffHunk, type FileChange } from '../data/panels'
-import { acceptFileChanges, fileDiff, refreshFileChanges, revertFileChange } from '../data/wire'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { files, type DiffHunk, type FileChange, type TurnFileGroup } from '../data/panels'
+import {
+  acceptFileChanges,
+  addWhitelistPath,
+  dropRejectedPaths,
+  fileDiff,
+  refreshFileChanges,
+  removeWhitelistPath,
+  revertFileChange,
+  revertToMessage,
+  toast,
+  updateWhitelistPath
+} from '../data/wire'
 import { gateway } from '../data/gateway'
 import { sessionState } from '../data/store'
+import { streamRowEl, streamState } from '../data/stream'
 import { clockOf } from '../data/render'
+import { fileGlyph } from '../data/fileicons'
+
+const paneEl = ref<HTMLElement | null>(null)
+const searchInputEl = ref<HTMLInputElement | null>(null)
+
+const viewMode = ref<'turn' | 'all'>('turn')
+const turnOpen = reactive<Record<string, boolean>>({})
+
+/* Pure UI state for minimalist presentation */
+const searchOpen = ref(false)
+const searchQuery = ref('')
+const activeTickId = ref<string | null>(null)
+const hoverTickId = ref<string | null>(null)
+const acceptArmed = ref(false)
+let acceptTimer: number | null = null
+
+const scopeOpen = ref(false)
+const rootDraft = ref('')
+const editingRoot = ref(-1)
+
+function turnKey(t: TurnFileGroup): string {
+  return String(t.messageId || t.turnIndex)
+}
+
+function isTurnOpen(t: TurnFileGroup, idx: number): boolean {
+  const k = turnKey(t)
+  if (k in turnOpen) return turnOpen[k]
+  return idx === 0
+}
+
+function toggleTurn(t: TurnFileGroup, idx: number): void {
+  const k = turnKey(t)
+  turnOpen[k] = !isTurnOpen(t, idx)
+}
+
+function parseStampSec(stamp?: string): number {
+  const s = (stamp || '').trim()
+  if (!s) return 0
+  if (/^\d+(\.\d+)?$/.test(s)) return Number(s)
+  const ms = Date.parse(s.replace(' ', 'T'))
+  return Number.isFinite(ms) ? ms / 1000 : 0
+}
+
+function resolveTurnStreamIndex(t: TurnFileGroup, turnPos: number): number {
+  const items = streamState.items
+  if (!items.length) return -1
+
+  if (t.messageId > 0) {
+    const targetId = String(t.messageId)
+    const direct = items.findIndex(item => item.id === targetId || item.id === `msg-${targetId}`)
+    if (direct >= 0) return direct
+  }
+
+  const userRows = items
+    .map((item, idx) => ({ item, idx, ts: parseStampSec(item.stamp) }))
+    .filter(x => x.item.kind === 'message' && x.item.className.includes('user'))
+  if (!userRows.length) return -1
+
+  if (t.createdAt > 0) {
+    let best = -1
+    for (const row of userRows) {
+      if (row.ts > 0 && row.ts <= t.createdAt + 2) best = row.idx
+    }
+    if (best >= 0) return best
+  }
+
+  /* Fallback when timestamps are absent: match relative position from the latest turn */
+  const fallbackPos = userRows.length - 1 - turnPos
+  return fallbackPos >= 0 ? userRows[fallbackPos].idx : userRows[0].idx
+}
+
+let activeLocateAnim: Animation | null = null
+
+function locateTurn(t: TurnFileGroup, turnPos = 0): void {
+  const idx = resolveTurnStreamIndex(t, turnPos)
+  if (idx < 0) {
+    toast('Turn not in view', 'This message may be collapsed or not yet loaded.', 'warn')
+    return
+  }
+  const el = streamRowEl(idx)
+  if (!el) return
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  activeLocateAnim?.cancel()
+  activeLocateAnim = el.animate?.(
+    [
+      { outline: '2px solid transparent', outlineOffset: '2px', offset: 0 },
+      { outline: '2px solid var(--accent)', outlineOffset: '3px', offset: 0.14 },
+      { outline: '2px solid var(--accent)', outlineOffset: '5px', opacity: 0.88, offset: 0.36 },
+      { outline: '2px solid var(--accent)', outlineOffset: '3px', opacity: 1, offset: 0.56 },
+      { outline: '2px solid var(--accent)', outlineOffset: '4px', opacity: 0.9, offset: 0.78 },
+      { outline: '2px solid transparent', outlineOffset: '7px', opacity: 1, offset: 1 }
+    ],
+    { duration: 2400, delay: 280, easing: 'ease-in-out' }
+  ) ?? null
+}
+
+async function revertTurn(t: TurnFileGroup): Promise<void> {
+  if (!t.messageId) return
+  await revertToMessage(t.messageId)
+  await loadSnapshotList()
+}
 
 /* ---- snapshots ----
 
@@ -144,17 +476,49 @@ function groupSnapshots(rows: SnapshotRow[]): SnapshotRow[] {
 }
 
 const groupedSnapshots = computed(() => groupSnapshots(snapshots.value))
-const visibleSnapshots = computed(() =>
-  showAllSnapshots.value ? groupedSnapshots.value : groupedSnapshots.value.slice(0, SNAPSHOT_PREVIEW)
-)
-const hiddenSnapshots = computed(() =>
-  Math.max(0, groupedSnapshots.value.length - SNAPSHOT_PREVIEW)
-)
-const snapshotNote = computed(() => {
-  if (!snapshotLoaded.value) return 'session timeline'
-  const groups = groupedSnapshots.value.length
-  const total = snapshots.value.length
-  return groups === total ? `${total} snapshots` : `${groups} of ${total} snapshots`
+/* Chronological left -> right for the Vernier ruler */
+const rulerTicks = computed(() => [...groupedSnapshots.value].reverse())
+const shownSnap = computed<SnapshotRow | null>(() => {
+  const list = groupedSnapshots.value
+  if (!list.length) return null
+  if (hoverTickId.value) {
+    const found = list.find(s => s.id === hoverTickId.value)
+    if (found) return found
+  }
+  if (activeTickId.value) {
+    const found = list.find(s => s.id === activeTickId.value)
+    if (found) return found
+  }
+  return list[0]
+})
+
+const activeTickPathSet = computed<Set<string> | null>(() => {
+  if (!activeTickId.value) return null
+  const snap = groupedSnapshots.value.find(s => s.id === activeTickId.value)
+  return snap ? new Set(snap.paths) : null
+})
+
+function isFileDimmed(path: string): boolean {
+  const set = activeTickPathSet.value
+  return Boolean(set && !set.has(path))
+}
+
+function toggleTick(id: string): void {
+  activeTickId.value = activeTickId.value === id ? null : id
+}
+
+const filteredChanges = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase()
+  if (!q) return files.changes
+  return files.changes.filter(f => f.path.toLowerCase().includes(q))
+})
+
+const filteredTurns = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase()
+  if (!q) return files.turns
+  return files.turns
+    .map(t => ({ ...t, files: t.files.filter(f => f.path.toLowerCase().includes(q)) }))
+    .filter(t => t.files.length > 0)
 })
 
 async function loadSnapshotList(): Promise<void> {
@@ -181,17 +545,113 @@ async function revertSnapshot(s: SnapshotRow): Promise<void> {
   await loadSnapshotList()
 }
 
+async function onRewindSnap(s: SnapshotRow): Promise<void> {
+  if (s.reverted) return
+  await revertSnapshot(s)
+  if (activeTickId.value === s.id) activeTickId.value = null
+}
+
+function onAcceptClick(): void {
+  if (!files.changes.length) return
+  if (!acceptArmed.value) {
+    acceptArmed.value = true
+    if (acceptTimer !== null) window.clearTimeout(acceptTimer)
+    acceptTimer = window.setTimeout(() => {
+      acceptArmed.value = false
+      acceptTimer = null
+    }, 2800)
+    return
+  }
+  if (acceptTimer !== null) {
+    window.clearTimeout(acceptTimer)
+    acceptTimer = null
+  }
+  acceptArmed.value = false
+  void acceptAll()
+}
+
+function openSearch(): void {
+  searchOpen.value = true
+  void nextTick(() => searchInputEl.value?.focus())
+}
+
+function closeSearch(): void {
+  searchOpen.value = false
+  searchQuery.value = ''
+}
+
+function onGlobalKeydown(e: KeyboardEvent): void {
+  if (e.key !== '/' || searchOpen.value) return
+  if (!paneEl.value?.classList.contains('on')) return
+  const tag = (document.activeElement?.tagName || '').toLowerCase()
+  if (tag === 'input' || tag === 'textarea' || (document.activeElement as HTMLElement | null)?.isContentEditable) return
+  e.preventDefault()
+  openSearch()
+}
+
+/* Inline scope (whitelist) helpers delegating directly to wire.ts */
+function startEditRoot(idx: number): void {
+  editingRoot.value = idx
+  rootDraft.value = files.paths[idx]?.path ?? ''
+}
+
+function cancelEditRoot(): void {
+  editingRoot.value = -1
+  rootDraft.value = ''
+}
+
+function submitRoot(): void {
+  if (editingRoot.value >= 0) {
+    const res = updateWhitelistPath(editingRoot.value, rootDraft.value)
+    if (!res.ok) {
+      toast('Not updated', res.error ?? 'The gateway refused the change.', 'warn')
+      return
+    }
+    cancelEditRoot()
+    return
+  }
+  const res = addWhitelistPath(rootDraft.value)
+  if (!res.ok) {
+    toast('Not added', res.error ?? 'The gateway refused the change.', 'warn')
+    return
+  }
+  rootDraft.value = ''
+}
+
+function removeRoot(path: string): void {
+  const res = removeWhitelistPath(path)
+  if (!res.ok) {
+    toast('Not removed', res.error ?? 'The gateway refused the change.', 'warn')
+    return
+  }
+  if (editingRoot.value >= 0) cancelEditRoot()
+}
+
+function purgeRejected(): void {
+  dropRejectedPaths()
+  toast('Invalid entries cleared', 'The file now holds only the paths that pass validation.', 'ok')
+}
+
 onMounted(() => {
   void loadSnapshotList()
   /* The change list is normally pushed by session load and by `file.change`,
      but a pane that mounts before any of those ran sat on "loading…" forever.
      Asking once here also turns a missing gateway into a stated failure. */
   void refreshFileChanges()
+  window.addEventListener('keydown', onGlobalKeydown)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onGlobalKeydown)
+  if (acceptTimer !== null) window.clearTimeout(acceptTimer)
 })
 
 watch(
   () => sessionState.activeId,
   () => {
+    for (const k of Object.keys(turnOpen)) delete turnOpen[k]
+    activeTickId.value = null
+    hoverTickId.value = null
     void loadSnapshotList()
   }
 )
@@ -202,12 +662,12 @@ function stLetter(status: string): string {
 
 /** The diff is fetched on first open only: a change list can hold dozens of
     files and the gateway rebuilds each diff from the snapshot records. */
-async function toggleDiff(f: FileChange): Promise<void> {
+async function toggleDiff(f: FileChange, messageId?: number): Promise<void> {
   if (f.hunks.length) {
     f.open = !f.open
     return
   }
-  const raw = await fileDiff(f.path)
+  const raw = await fileDiff(f.path, messageId)
   f.hunks = raw.map<DiffHunk>(h => {
     const lines = Array.isArray(h.lines) ? (h.lines as Array<Record<string, unknown>>) : []
     return {
@@ -228,4 +688,633 @@ async function revertOne(f: FileChange): Promise<void> {
 async function acceptAll(): Promise<void> {
   await acceptFileChanges()
 }
+
+/* Keep unused helper references cleanly unused-free for vue-tsc */
+void showAllSnapshots
+void SNAPSHOT_PREVIEW
+void stLetter
 </script>
+
+<style scoped>
+.fp-root.on {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+/* 1. Editorial Header + Vernier Ruler */
+.fp-head {
+  padding: 6px 6px 12px;
+}
+
+.fp-head-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.fp-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.fp-num {
+  font-family: var(--font-serif);
+  font-size: 28px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -.03em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.fp-word {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.fp-delta {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  gap: 6px;
+}
+.fp-delta .a { color: var(--ok); }
+.fp-delta .d { color: var(--err); }
+
+.fp-accept {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink);
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  transition: all .18s var(--ease);
+}
+.fp-accept:hover:not(:disabled) {
+  border-color: var(--ok);
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+.fp-accept.arm {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: #fff;
+}
+.fp-accept:disabled {
+  opacity: .32;
+  cursor: default;
+}
+
+/* Vernier Ruler */
+.fp-ruler {
+  margin-top: 13px;
+}
+
+.fp-ruler-track {
+  position: relative;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.fp-ruler-track::-webkit-scrollbar { display: none; }
+
+.fp-ruler-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: var(--line-strong);
+}
+
+.fp-tick {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+}
+
+.fp-tick-mark {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1.5px solid var(--muted);
+  transition: transform .18s var(--ease), border-color .18s var(--ease), background .18s var(--ease), box-shadow .18s var(--ease);
+}
+
+.fp-tick.now .fp-tick-mark {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.fp-tick:hover .fp-tick-mark {
+  transform: scale(1.45);
+  border-color: var(--ink);
+}
+.fp-tick.on .fp-tick-mark {
+  width: 7px;
+  height: 7px;
+  border-color: var(--accent);
+  background: var(--accent);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+.fp-tick.reverted .fp-tick-mark {
+  opacity: .35;
+  border-style: dashed;
+}
+
+.fp-ruler-caption {
+  margin-top: 5px;
+  min-height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.fp-cap-main {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fp-cap-main b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.fp-cap-muted {
+  color: var(--faint);
+}
+
+.fp-rewind-btn {
+  flex: 0 0 auto;
+  color: var(--accent);
+  font-weight: 600;
+}
+.fp-rewind-btn:hover { text-decoration: underline; }
+
+.fp-ghost-btn {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  margin-left: 4px;
+}
+.fp-ghost-btn:hover { color: var(--ink); }
+
+/* 2. Subbar */
+.fp-subbar {
+  margin: 0 -12px;
+  padding: 8px 18px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 38px;
+}
+
+.fp-mode-tabs {
+  display: flex;
+  gap: 16px;
+}
+
+.fp-mode-tab {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--muted);
+  position: relative;
+  padding: 2px 0;
+  transition: color .16s var(--ease);
+}
+.fp-mode-tab:hover { color: var(--ink); }
+.fp-mode-tab.on {
+  color: var(--ink);
+  font-weight: 600;
+}
+.fp-mode-tab.on::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -2px;
+  height: 1.5px;
+  background: var(--accent);
+}
+
+.fp-search-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.fp-search-btn:hover {
+  color: var(--ink);
+  background: var(--surface-2);
+}
+
+.fp-search-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.fp-search-inline input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink);
+}
+.fp-search-inline input::placeholder { color: var(--faint); }
+
+/* 3. Open Paper List */
+.fp-list {
+  margin: 0 -12px;
+  padding: 4px 0 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.fp-turn-sep {
+  padding: 13px 18px 6px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+}
+.fp-turn-title {
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fp-turn-title b {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--accent);
+  margin-right: 6px;
+  font-weight: 600;
+}
+.fp-turn-acts {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 0 0 auto;
+}
+.fp-turn-act {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--faint);
+}
+.fp-turn-act:hover { color: var(--accent); }
+
+.fp-item.dim { opacity: .34; }
+
+.fp-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 18px;
+  text-align: left;
+  transition: background .15s var(--ease);
+}
+.fp-row:hover,
+.fp-item.open > .fp-row {
+  background: var(--surface-2);
+}
+
+.fp-glyph {
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  color: var(--muted);
+  transition: color .15s var(--ease);
+}
+.fp-glyph.add { color: var(--ok); }
+.fp-glyph.del { color: var(--err); opacity: .75; }
+.fp-row:hover .fp-glyph,
+.fp-item.open > .fp-row .fp-glyph { color: var(--ink); }
+.fp-row:hover .fp-glyph.add,
+.fp-item.open > .fp-row .fp-glyph.add { color: var(--ok); }
+.fp-row:hover .fp-glyph.del,
+.fp-item.open > .fp-row .fp-glyph.del { color: var(--err); }
+
+.fp-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.fp-name-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.fp-name {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fp-item.del .fp-name {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.fp-tag-new {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 11.5px;
+  color: var(--ok);
+  flex: 0 0 auto;
+}
+.fp-dir {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+
+.fp-right {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.fp-nums {
+  display: flex;
+  gap: 5px;
+}
+.fp-nums .a { color: var(--ok); }
+.fp-nums .d { color: var(--err); }
+.fp-ver {
+  color: var(--faint);
+  font-size: 11px;
+}
+.fp-rev {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  color: var(--muted);
+  opacity: 0;
+  transition: opacity .14s var(--ease), color .14s var(--ease), background .14s var(--ease);
+}
+.fp-row:hover .fp-rev,
+.fp-item.open > .fp-row .fp-rev { opacity: 1; }
+.fp-rev:hover {
+  color: var(--accent);
+  background: var(--accent-soft-2);
+}
+
+.fp-rule {
+  height: 1px;
+  margin: 0 18px;
+  background: var(--line-2);
+}
+
+/* Flush Embedded Diff */
+.fp-diff {
+  min-width: 0;
+  background: var(--surface-2);
+  padding: 5px 0 9px;
+  border-bottom: 1px solid var(--line);
+}
+.fp-diff-scroll {
+  display: block;
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: auto;
+  max-height: 240px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.62;
+}
+.fp-diff-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+.fp-diff-scroll::-webkit-scrollbar-track { background: transparent; }
+.fp-diff-scroll::-webkit-scrollbar-thumb { background: var(--line); border-radius: 6px; }
+.fp-diff-scroll:hover::-webkit-scrollbar-thumb {
+  background: var(--scroll);
+}
+.fp-diff-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--muted);
+}
+
+.fp-dh {
+  padding: 2px 18px;
+  color: var(--faint);
+  font-size: 10.5px;
+}
+.fp-dl {
+  display: flex;
+  min-height: 18px;
+  padding: 0 18px;
+  white-space: pre;
+  min-width: max-content;
+}
+.fp-dl.add { background: var(--ok-soft); }
+.fp-dl.del { background: var(--err-soft); }
+.fp-dl-sign {
+  width: 15px;
+  flex: 0 0 15px;
+  user-select: none;
+  color: var(--faint);
+}
+.fp-dl.add .fp-dl-sign { color: var(--ok); }
+.fp-dl.del .fp-dl-sign { color: var(--err); }
+.fp-dl-txt { color: var(--ink-2); }
+.fp-dl.add .fp-dl-txt { color: var(--ink); }
+
+.fp-diff-empty {
+  padding: 6px 18px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--faint);
+}
+
+/* Empty State */
+.fp-empty {
+  padding: 44px 24px;
+  text-align: center;
+}
+.fp-empty-ring {
+  width: 28px;
+  height: 28px;
+  margin: 0 auto 12px;
+  border-radius: 50%;
+  border: 1px dashed var(--line-strong);
+}
+.fp-empty-title {
+  font-family: var(--font-serif);
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.fp-empty-sub {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+/* 4. Bottom Margin Seal (Whitelisted Paths) */
+.fp-scope {
+  margin: auto -12px -12px;
+  position: sticky;
+  bottom: -12px;
+  z-index: 4;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.fp-scope-bar {
+  width: 100%;
+  padding: 11px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--muted);
+  transition: background .15s var(--ease);
+}
+.fp-scope-bar:hover { background: var(--surface-2); }
+
+.fp-scope-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.fp-scope-left b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.fp-scope-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+.fp-scope-dot.warn { background: var(--accent); }
+
+.fp-scope-sheet {
+  padding: 2px 18px 14px;
+  border-top: 1px solid var(--line-2);
+  background: var(--surface-2);
+}
+
+.fp-root-empty {
+  padding: 8px 0;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--faint);
+}
+
+.fp-root-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line-2);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+.fp-root-path {
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.fp-root-acts {
+  display: flex;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+.fp-root-btn {
+  color: var(--faint);
+  font-size: 11.5px;
+}
+.fp-root-btn:hover { color: var(--ink); }
+.fp-root-btn.del:hover { color: var(--err); }
+
+.fp-rej-note {
+  margin-top: 7px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.fp-rej-note span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fp-rej-note button {
+  flex: 0 0 auto;
+  text-decoration: underline;
+}
+
+.fp-root-input {
+  margin-top: 9px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--line-strong);
+  padding-bottom: 4px;
+}
+.fp-root-input input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--ink);
+}
+.fp-root-input input::placeholder { color: var(--faint); }
+.fp-root-add {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent);
+}
+</style>

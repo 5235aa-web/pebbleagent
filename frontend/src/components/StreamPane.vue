@@ -13,6 +13,9 @@
       <!-- ---------- LIVE PLAN — a floating slip, not a sidebar ---------- -->
       <PlanCard />
 
+      <!-- ---------- TERMINAL INSPECTOR — compact floating slip ---------- -->
+      <TerminalDrawer />
+
       <!-- composer -->
       <ComposerWrap />
 
@@ -26,5 +29,6 @@ import MessageStream from './MessageStream.vue'
 import JumpToLatest from './JumpToLatest.vue'
 import StreamTimeline from './StreamTimeline.vue'
 import PlanCard from './PlanCard.vue'
+import TerminalDrawer from './TerminalDrawer.vue'
 import ComposerWrap from './ComposerWrap.vue'
 </script>

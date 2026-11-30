@@ -115,6 +115,16 @@ export interface FileChange {
   hunks: DiffHunk[]
 }
 
+export interface TurnFileGroup {
+  messageId: number
+  turnIndex: number
+  prompt: string
+  createdAt: number
+  files: FileChange[]
+  totalAdded: number
+  totalRemoved: number
+}
+
 export interface WhitelistPath {
   path: string
   mode: string
@@ -129,6 +139,7 @@ export interface WhitelistPath {
    from the author's machine, one pointing at this very repository. */
 export const files = reactive({
   changes: [] as FileChange[],
+  turns: [] as TurnFileGroup[],
   totalFiles: 0,
   totalVersions: 0,
   totalAdded: 0,

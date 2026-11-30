@@ -13,6 +13,7 @@
 
 import { reactive } from 'vue'
 import { renderMarkdown, type ToolCallView } from './render'
+import { isTerminalToolName } from './terminal'
 
 export type Block =
   | { kind: 'text'; id: string; html: string }
@@ -40,6 +41,11 @@ export type MessageSegment =
       id: string
       blocks: ProcessBlock[]
       summary: ProcessSummary
+    }
+  | {
+      kind: 'terminal'
+      id: string
+      block: Extract<Block, { kind: 'tool' }>
     }
   | {
       kind: 'prose'
@@ -120,6 +126,7 @@ function summarizeProcessGroup(group: ProcessBlock[], isLiveGroup: boolean): Pro
 export function groupMessageSegments(blocks: Block[], streaming: boolean): MessageSegment[] {
   type RawSegment =
     | { kind: 'process'; id: string; blocks: ProcessBlock[] }
+    | { kind: 'terminal'; id: string; block: Extract<Block, { kind: 'tool' }> }
     | { kind: 'prose'; id: string; block: Block }
 
   const rawSegments: RawSegment[] = []
@@ -137,6 +144,15 @@ export function groupMessageSegments(blocks: Block[], streaming: boolean): Messa
 
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i]
+    if (b.kind === 'tool' && isTerminalToolName(b.call.name)) {
+      flushProcess()
+      rawSegments.push({
+        kind: 'terminal',
+        id: `term-${b.id}`,
+        block: b
+      })
+      continue
+    }
     if (isProcessBlock(b)) {
       pendingProcess.push(b)
       continue
@@ -176,6 +192,13 @@ export function groupMessageSegments(blocks: Block[], streaming: boolean): Messa
         id: seg.id,
         blocks: seg.blocks,
         summary: summarizeProcessGroup(seg.blocks, isLiveGroup)
+      }
+    }
+    if (seg.kind === 'terminal') {
+      return {
+        kind: 'terminal',
+        id: seg.id,
+        block: seg.block
       }
     }
     return {

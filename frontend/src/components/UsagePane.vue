@@ -23,7 +23,7 @@
                   <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>
                   {{ priced ? 'priced · ' + tier : 'unpriced · ' + tier }}
                 </div>
-                <label class="usage-rate" title="Exchange rate used when converting between CNY and USD">
+                <label class="usage-rate" data-ftip="Exchange rate used when converting between CNY and USD">
                   <span>1 USD =</span>
                   <input
                     type="number"
@@ -113,7 +113,7 @@
                   type="button"
                   class="px-cur-pill"
                   :class="row.currency.toLowerCase()"
-                  :title="'Pricing unit: ' + row.currency + ' (click to switch CNY / USD)'"
+                  :data-ftip="'Pricing unit: ' + row.currency + ' (click to switch CNY / USD)'"
                   @click="toggleModelCurrency(row.name)"
                 >{{ row.currency }}</button>
                 <label class="px-ctx">
@@ -518,3 +518,156 @@ onMounted(() => {
   void loadPricing()
 })
 </script>
+
+<style scoped>
+.section-h {
+  font-size: 12px;
+}
+.section-h .sh-note,
+.px-per-m {
+  font-size: 11px;
+}
+
+.usage-ring .lbl b {
+  font-size: 16px;
+}
+.usage-ring .lbl span {
+  font-size: 9.5px;
+}
+
+.usage-big {
+  font-size: 26px;
+}
+.usage-big small {
+  font-size: 12px;
+}
+.usage-sub {
+  font-size: 11.5px;
+}
+
+.cur-switch button {
+  height: 21px;
+  padding: 0 8px;
+  font-size: 10.5px;
+}
+
+.usage-tag {
+  font-size: 11px;
+  padding: 2px 7px;
+}
+.usage-rate {
+  font-size: 11px;
+  padding: 2px 7px;
+}
+.usage-rate input {
+  width: 40px;
+  font-size: 11px;
+}
+
+.stat-box {
+  padding: 9px 10px;
+}
+.stat-box .k {
+  font-size: 11.5px;
+}
+.stat-box .v {
+  font-size: 14.5px;
+}
+.stat-box .v small {
+  font-size: 11px;
+}
+
+.cost-cell {
+  padding: 8px 8px;
+}
+.cost-cell .k {
+  font-size: 11px;
+}
+.cost-cell .v {
+  font-size: 13px;
+}
+
+.bill-row {
+  padding: 7px 2px;
+  font-size: 12px;
+}
+.bill-model {
+  font-size: 12px;
+}
+.bill-tok {
+  font-size: 11px;
+}
+.bill-cost {
+  font-size: 12px;
+  width: auto;
+  min-width: 58px;
+}
+
+.px-seg button {
+  height: 22px;
+  padding: 0 9px;
+  font-size: 11px;
+}
+.px-cur-seg button {
+  height: 21px;
+  padding: 0 7px;
+  font-size: 10.5px;
+}
+.px-add {
+  height: 24px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+.px-card {
+  padding: 9px 10px;
+}
+.px-model {
+  font-size: 12px;
+}
+.px-prov {
+  font-size: 10.5px;
+  padding: 1px 4px;
+}
+.px-cur-pill {
+  height: 20px;
+  padding: 0 6px;
+  font-size: 10.5px;
+}
+.px-ctx {
+  padding: 1px 5px;
+}
+.px-ctx span {
+  font-size: 10px;
+}
+.px-ctx input {
+  width: 54px;
+  font-size: 11.5px;
+}
+.px-del {
+  width: 20px;
+  height: 20px;
+  font-size: 14px;
+}
+.px-cell {
+  padding: 5px 7px;
+}
+.px-cell span {
+  font-size: 10px;
+}
+.px-cell input {
+  font-size: 12px;
+}
+.px-addrate {
+  font-size: 11px;
+  padding: 6px 0;
+}
+.px-hint,
+.px-norate {
+  font-size: 11px;
+}
+.px-save {
+  height: 27px;
+  padding: 0 14px;
+  font-size: 11.5px;
+}
+</style>

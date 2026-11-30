@@ -80,3 +80,4 @@ class ToolExecutionContext:
     snapshot_session_uuid: Optional[str] = None
     snapshot_message_id: Optional[int] = None
     snapshot_tool_call_id: Optional[str] = None
+    current_tool_id: Optional[str] = None
