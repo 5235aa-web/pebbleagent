@@ -277,7 +277,7 @@ check('groupMessageSegments ignores whitespace-only prose blocks between process
     { kind: 'raw', id: 'r-empty', paras: ['   '], caret: true },
     { kind: 'tool', id: 'tl0', call: { name: 'read_file', status: 'completed' } },
     { kind: 'text', id: 't-empty', html: '  ' },
-    { kind: 'tool', id: 'tl1', call: { name: 'execute_shell', status: 'failed' } }
+    { kind: 'tool', id: 'tl1', call: { name: 'edit_file', status: 'failed' } }
   ]
   const segs = groupMessageSegments(blocks, false)
   assert.equal(segs.length, 1)
@@ -286,6 +286,20 @@ check('groupMessageSegments ignores whitespace-only prose blocks between process
   assert.equal(segs[0].summary.isLive, false)
   assert.equal(segs[0].summary.label, 'Thought · 2 tools')
   assert.equal(segs[0].summary.detail, '1 failed')
+})
+
+check('groupMessageSegments extracts terminal tools into standalone terminal segments', () => {
+  const blocks = [
+    { kind: 'thinking', id: 'th0', text: 'step 1', live: false },
+    { kind: 'tool', id: 'tl0', call: { name: 'read_file', status: 'completed' } },
+    { kind: 'tool', id: 'tl1', call: { name: 'execute_shell', status: 'failed' } },
+    { kind: 'tool', id: 'tl2', call: { name: 'grep', status: 'completed' } }
+  ]
+  const segs = groupMessageSegments(blocks, false)
+  assert.deepEqual(segs.map(s => s.kind), ['process', 'terminal', 'process'])
+  assert.equal(segs[0].blocks.length, 2)
+  assert.equal(segs[1].block.id, 'tl1')
+  assert.equal(segs[2].blocks.length, 1)
 })
 
 check('groupMessageSegments gives unique ids and marks only final prose as isLastProse', () => {
