@@ -45,6 +45,49 @@
 
     <!-- 2. Workspace Body -->
     <div class="cx-body">
+      <!-- Token Balance Flow -->
+      <section>
+        <div class="cx-sec-h">
+          <span class="cx-sec-title">token balance</span>
+          <span class="cx-sec-meta">{{ fmtTokens(usage.tokensIn + usage.tokensOut) }} total</span>
+        </div>
+        <div class="cx-bal-ribbon" :data-hover="hoverBalanceSegment || undefined">
+          <div class="cx-bal-seg uncached" :style="{ width: uncachedSharePct + '%' }"></div>
+          <div class="cx-bal-seg cached" :style="{ width: cachedSharePct + '%' }"></div>
+          <div class="cx-bal-seg output" :style="{ width: outputSharePct + '%' }"></div>
+        </div>
+        <div class="cx-bal-metrics">
+          <div
+            class="cx-bal-metric"
+            @mouseenter="hoverBalanceSegment = 'uncached'"
+            @mouseleave="hoverBalanceSegment = null"
+          >
+            <div class="mk"><span class="mdot" style="background: var(--ink-2)"></span>input tokens</div>
+            <div class="mv">{{ fmtTokens(usage.tokensIn) }} <small>{{ inShare }}%</small></div>
+          </div>
+          <div
+            class="cx-bal-metric"
+            @mouseenter="hoverBalanceSegment = 'cached'"
+            @mouseleave="hoverBalanceSegment = null"
+          >
+            <div class="mk"><span class="mdot" style="background: var(--ok)"></span>cache hit</div>
+            <div class="mv">{{ fmtTokens(usage.cacheHit) }} <small>{{ cacheRate }}% of in</small></div>
+          </div>
+          <div
+            class="cx-bal-metric"
+            @mouseenter="hoverBalanceSegment = 'output'"
+            @mouseleave="hoverBalanceSegment = null"
+          >
+            <div class="mk"><span class="mdot" style="background: var(--accent)"></span>output tokens</div>
+            <div class="mv">{{ fmtTokens(usage.tokensOut) }} <small>{{ outShare }}%</small></div>
+          </div>
+          <div class="cx-bal-metric">
+            <div class="mk"><span class="mdot" style="background: var(--muted)"></span>live rate</div>
+            <div class="mv">{{ liveRate }} <small>tok/s</small></div>
+          </div>
+        </div>
+      </section>
+
       <!-- Skills Loaded -->
       <section>
         <div class="cx-sec-h">
@@ -116,7 +159,7 @@ import { computed, ref, watch } from 'vue'
 import { context, ledger, usage, fmtTokens } from '../data/panels'
 import { catalog, sessionState } from '../data/store'
 import { streamState } from '../data/stream'
-import { turnSkills } from '../data/wire'
+import { formatRate, turnSkills } from '../data/wire'
 
 const MAX_TOOL_ROWS = 6
 const hoverSegment = ref<string | null>(null)
@@ -196,6 +239,27 @@ const segments = computed(() => {
     { cls: 'seg-free', pct: pct(s.free), color: 'var(--surface-3)', label: 'free', raw: s.free.toLocaleString(), pctLabel: `${pct(s.free)}%` }
   ]
 })
+
+/* Token Balance */
+const hoverBalanceSegment = ref<'uncached' | 'cached' | 'output' | null>(null)
+const balanceTotal = computed(() => usage.tokensIn + usage.tokensOut || 1)
+const inShare = computed(() => ((usage.tokensIn / balanceTotal.value) * 100).toFixed(2))
+const outShare = computed(() => ((usage.tokensOut / balanceTotal.value) * 100).toFixed(2))
+
+const cachedIn = computed(() => Math.min(usage.cacheHit || 0, usage.tokensIn || 0))
+const uncachedIn = computed(() => Math.max(0, (usage.tokensIn || 0) - cachedIn.value))
+const uncachedSharePct = computed(() => ((uncachedIn.value / balanceTotal.value) * 100).toFixed(2))
+const cachedSharePct = computed(() => ((cachedIn.value / balanceTotal.value) * 100).toFixed(2))
+const outputSharePct = computed(() => (((usage.tokensOut || 0) / balanceTotal.value) * 100).toFixed(2))
+
+const cacheRate = computed(() => {
+  const hit = usage.cacheHit || 0
+  const input = usage.tokensIn || 0
+  if (!input) return '—'
+  return Math.min(100, (hit / input) * 100).toFixed(1)
+})
+
+const liveRate = computed(() => formatRate())
 
 /* Skills Loaded */
 const preloadedSkills = computed(() => catalog.agentSkills)
@@ -469,7 +533,85 @@ const ledgerSub = computed(() => {
 }
 
 /* ============================================================
-   3. SKILLS LOADED
+   3. TOKEN BALANCE FLOW
+   ============================================================ */
+.cx-bal-ribbon {
+  height: 4px;
+  border-radius: 99px;
+  background: var(--surface-3);
+  display: flex;
+  overflow: hidden;
+  gap: 2px;
+  margin-bottom: 9px;
+}
+.cx-bal-seg {
+  height: 100%;
+  border-radius: 99px;
+  transition: width .45s var(--ease), opacity .18s var(--ease);
+}
+.cx-bal-seg.uncached { background: var(--ink-2); }
+.cx-bal-seg.cached { background: var(--ok); }
+.cx-bal-seg.output { background: var(--accent); }
+.cx-bal-ribbon[data-hover="uncached"] .cx-bal-seg:not(.uncached),
+.cx-bal-ribbon[data-hover="cached"] .cx-bal-seg:not(.cached),
+.cx-bal-ribbon[data-hover="output"] .cx-bal-seg:not(.output) {
+  opacity: .22;
+}
+
+.cx-bal-metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.cx-bal-metric {
+  padding: 8px 10px 8px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-bottom: 1px solid var(--line);
+  transition: background .15s var(--ease);
+}
+.cx-bal-metric:nth-child(even) {
+  padding-left: 12px;
+  padding-right: 0;
+  border-left: 1px solid var(--line);
+}
+.cx-bal-metric:nth-last-child(-n+2) {
+  border-bottom: none;
+}
+.cx-bal-metric .mk {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--muted);
+}
+.cx-bal-metric .mdot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex: none;
+}
+.cx-bal-metric .mv {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.cx-bal-metric .mv small {
+  font-size: 9.5px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+/* ============================================================
+   4. SKILLS LOADED
    ============================================================ */
 .cx-skills {
   display: flex;
@@ -516,7 +658,7 @@ const ledgerSub = computed(() => {
 }
 
 /* ============================================================
-   4. TOOL · TOKENS THIS TURN
+   5. TOOL · TOKENS THIS TURN
    ============================================================ */
 .cx-tool-list {
   border-top: 1px solid var(--line);
@@ -605,7 +747,7 @@ const ledgerSub = computed(() => {
 }
 
 /* ============================================================
-   5. SESSION STATS — Open-Paper Dual Ledger
+   6. SESSION STATS — Open-Paper Dual Ledger
    ============================================================ */
 .cx-pair {
   margin-top: auto;

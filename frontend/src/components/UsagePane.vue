@@ -58,49 +58,6 @@
 
     <!-- 3. Workspace Body -->
     <div class="us-body">
-      <!-- Token Balance Flow -->
-      <section>
-        <div class="us-sec-h">
-          <span class="us-sec-title">token balance</span>
-          <span class="us-sec-meta">{{ fmtTokens(usage.tokensIn + usage.tokensOut) }} total</span>
-        </div>
-        <div class="us-ribbon" :data-hover="hoverSegment || undefined">
-          <div class="us-seg uncached" :style="{ width: uncachedSharePct + '%' }"></div>
-          <div class="us-seg cached" :style="{ width: cachedSharePct + '%' }"></div>
-          <div class="us-seg output" :style="{ width: outputSharePct + '%' }"></div>
-        </div>
-        <div class="us-metrics">
-          <div
-            class="us-metric"
-            @mouseenter="hoverSegment = 'uncached'"
-            @mouseleave="hoverSegment = null"
-          >
-            <div class="mk"><span class="mdot" style="background: var(--ink-2)"></span>input tokens</div>
-            <div class="mv">{{ fmtTokens(usage.tokensIn) }} <small>{{ inShare }}%</small></div>
-          </div>
-          <div
-            class="us-metric"
-            @mouseenter="hoverSegment = 'cached'"
-            @mouseleave="hoverSegment = null"
-          >
-            <div class="mk"><span class="mdot" style="background: var(--ok)"></span>cache hit</div>
-            <div class="mv">{{ fmtTokens(usage.cacheHit) }} <small>{{ cacheRate }}% of in</small></div>
-          </div>
-          <div
-            class="us-metric"
-            @mouseenter="hoverSegment = 'output'"
-            @mouseleave="hoverSegment = null"
-          >
-            <div class="mk"><span class="mdot" style="background: var(--accent)"></span>output tokens</div>
-            <div class="mv">{{ fmtTokens(usage.tokensOut) }} <small>{{ outShare }}%</small></div>
-          </div>
-          <div class="us-metric">
-            <div class="mk"><span class="mdot" style="background: var(--muted)"></span>live rate</div>
-            <div class="mv">{{ liveRate }} <small>tok/s</small></div>
-          </div>
-        </div>
-      </section>
-
       <!-- Call History -->
       <section>
         <div class="us-sec-h">
@@ -294,7 +251,7 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { usage as usageState, llm, fmtTokens, fmtMoney, setDisplayCurrency, setExchangeRate } from '../data/panels'
 import { streamState } from '../data/stream'
-import { formatRate, getConfig, savePricing, saveExchangeRate, refreshLlm, refreshPanes } from '../data/wire'
+import { getConfig, savePricing, saveExchangeRate, refreshLlm, refreshPanes } from '../data/wire'
 import { askConfirm } from '../data/confirm'
 import HelpTip from './HelpTip.vue'
 
@@ -302,7 +259,6 @@ const usage = usageState
 
 type HorizonId = 'session' | 'today' | '7d' | '30d'
 const focusHorizon = ref<HorizonId>('today')
-const hoverSegment = ref<'uncached' | 'cached' | 'output' | null>(null)
 const showAllHistory = ref(false)
 const HISTORY_PREVIEW = 4
 
@@ -325,23 +281,6 @@ const focusLabel = computed(() => {
   if (focusHorizon.value === '7d') return '7 days'
   if (focusHorizon.value === '30d') return '30 days'
   return 'today'
-})
-
-const total = computed(() => usage.tokensIn + usage.tokensOut || 1)
-const inShare = computed(() => ((usage.tokensIn / total.value) * 100).toFixed(2))
-const outShare = computed(() => ((usage.tokensOut / total.value) * 100).toFixed(2))
-
-const cachedIn = computed(() => Math.min(usage.cacheHit || 0, usage.tokensIn || 0))
-const uncachedIn = computed(() => Math.max(0, (usage.tokensIn || 0) - cachedIn.value))
-const uncachedSharePct = computed(() => ((uncachedIn.value / total.value) * 100).toFixed(2))
-const cachedSharePct = computed(() => ((cachedIn.value / total.value) * 100).toFixed(2))
-const outputSharePct = computed(() => (((usage.tokensOut || 0) / total.value) * 100).toFixed(2))
-
-const cacheRate = computed(() => {
-  const hit = usage.cacheHit || 0
-  const input = usage.tokensIn || 0
-  if (!input) return '—'
-  return Math.min(100, (hit / input) * 100).toFixed(1)
 })
 
 const visibleHistory = computed(() =>
@@ -369,8 +308,6 @@ const tier = computed(() => {
   const prompt = usage.contextTokens || 0
   return prompt >= threshold ? 'high tier' : 'standard tier'
 })
-
-const liveRate = computed(() => formatRate())
 
 /* ---- pricing table ---- */
 
@@ -879,7 +816,7 @@ onMounted(() => {
 }
 
 /* ============================================================
-   3. WORKSPACE BODY & TOKEN BALANCE FLOW
+   3. WORKSPACE BODY
    ============================================================ */
 .us-body {
   padding: 15px 18px 18px;
@@ -910,81 +847,6 @@ onMounted(() => {
 .us-sec-meta {
   font-family: var(--font-mono);
   font-size: 10px;
-  color: var(--muted);
-}
-
-.us-ribbon {
-  height: 4px;
-  border-radius: 99px;
-  background: var(--surface-3);
-  display: flex;
-  overflow: hidden;
-  gap: 2px;
-  margin-bottom: 9px;
-}
-.us-seg {
-  height: 100%;
-  border-radius: 99px;
-  transition: width .45s var(--ease), opacity .18s var(--ease);
-}
-.us-seg.uncached { background: var(--ink-2); }
-.us-seg.cached { background: var(--ok); }
-.us-seg.output { background: var(--accent); }
-.us-ribbon[data-hover="uncached"] .us-seg:not(.uncached),
-.us-ribbon[data-hover="cached"] .us-seg:not(.cached),
-.us-ribbon[data-hover="output"] .us-seg:not(.output) {
-  opacity: .22;
-}
-
-.us-metrics {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-}
-.us-metric {
-  padding: 8px 10px 8px 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  border-bottom: 1px solid var(--line);
-  transition: background .15s var(--ease);
-}
-.us-metric:nth-child(even) {
-  padding-left: 12px;
-  padding-right: 0;
-  border-left: 1px solid var(--line);
-}
-.us-metric:nth-last-child(-n+2) {
-  border-bottom: none;
-}
-.us-metric .mk {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  color: var(--muted);
-}
-.us-metric .mdot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  flex: none;
-}
-.us-metric .mv {
-  display: flex;
-  align-items: baseline;
-  gap: 5px;
-  font-family: var(--font-mono);
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--ink);
-  font-variant-numeric: tabular-nums;
-}
-.us-metric .mv small {
-  font-size: 9.5px;
-  font-weight: 400;
   color: var(--muted);
 }
 
