@@ -68,9 +68,6 @@
       </div>
 
       <div class="sheet-foot">
-        <span class="sf-hint">
-          {{ selectedTarget ? `Switch to "${selectedTarget.title || 'Untitled session'}" and send immediately` : 'Select a target session' }}
-        </span>
         <button class="btn btn-ghost btn-sm" type="button" :disabled="forwardState.submitting" @click="closeForwardPicker">Cancel</button>
         <button
           class="btn btn-primary btn-sm"
@@ -105,10 +102,6 @@ const filteredSessions = computed(() => {
   if (!q) return sessions
   return sessions.filter(s => (s.title || '').toLowerCase().includes(q))
 })
-
-const selectedTarget = computed(() =>
-  sessions.find(s => s.id === forwardState.targetSessionId) || null
-)
 
 function pickSession(id: string): void {
   if (id === sessionState.activeId || forwardState.submitting) return

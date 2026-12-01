@@ -4143,3 +4143,91 @@ html {
 .stream .summary-meta {
   font-size: 10.5px;
 }
+
+/* ---- Frosted-glass material matching Command Palette for top-bar sheets ---- */
+
+#sheet-mcp .sheet,
+#sheet-ledger .sheet,
+#sheet-notify .sheet,
+#sheet-theme .sheet,
+#forwardSessionDialog .sheet {
+  border-radius: 15px;
+  border: 1px solid var(--line);
+  background: var(--glass);
+  backdrop-filter: blur(26px) saturate(1.4);
+  -webkit-backdrop-filter: blur(26px) saturate(1.4);
+  box-shadow: var(--shadow-pop);
+}
+
+#sheet-notify .sheet-hdr,
+#sheet-theme .sheet-hdr,
+#forwardSessionDialog .sheet-hdr {
+  background: transparent;
+  border-bottom: 1px solid var(--line);
+}
+
+#sheet-notify .sheet-foot,
+#sheet-theme .sheet-foot,
+#forwardSessionDialog .sheet-foot,
+#sheet-mcp .mc-ft,
+#sheet-ledger .lg-ft {
+  background: color-mix(in srgb, var(--surface-2) 38%, transparent);
+  border-top: 1px solid var(--line);
+}
+
+#sheet-mcp .mc-srv {
+  background: color-mix(in srgb, var(--surface) 44%, transparent);
+}
+
+#sheet-mcp .mc-srv-head:hover {
+  background: color-mix(in srgb, var(--surface-2) 55%, transparent);
+}
+
+#sheet-mcp .mc-token {
+  background: color-mix(in srgb, var(--surface-2) 50%, transparent);
+}
+
+#sheet-mcp .mc-reject {
+  background: color-mix(in srgb, var(--surface) 50%, transparent);
+}
+
+#sheet-ledger .lg-search,
+#sheet-ledger .lg-edit {
+  background: color-mix(in srgb, var(--surface-2) 48%, transparent);
+}
+
+#sheet-ledger .lg-segctl,
+#sheet-notify .ne-seg {
+  background: color-mix(in srgb, var(--surface-3) 52%, transparent);
+}
+
+#sheet-ledger .lg-segctl button.on,
+#sheet-notify .ne-seg button.on {
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+}
+
+#sheet-ledger .lg-item:hover,
+#sheet-ledger .lg-item.on,
+#sheet-notify .model-row:hover {
+  background: color-mix(in srgb, var(--surface-2) 56%, transparent);
+}
+
+#sheet-theme .theme-card {
+  background: color-mix(in srgb, var(--surface) 42%, transparent);
+}
+
+#forwardSessionDialog .fwd-search-box {
+  background: color-mix(in srgb, var(--surface-2) 48%, transparent);
+}
+
+#forwardSessionDialog .fwd-session-item {
+  background: color-mix(in srgb, var(--surface) 44%, transparent);
+}
+
+#forwardSessionDialog .fwd-session-item:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--surface-2) 56%, transparent);
+}
+
+#forwardSessionDialog .fwd-session-item.active {
+  background: var(--accent-soft-2);
+}

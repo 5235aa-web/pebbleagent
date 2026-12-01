@@ -16,6 +16,9 @@
       <!-- ---------- TERMINAL INSPECTOR — compact floating slip ---------- -->
       <TerminalDrawer />
 
+      <!-- ---------- PROJECT TERMINAL — native PTY drawer ---------- -->
+      <ProjectTerminal />
+
       <!-- composer -->
       <ComposerWrap />
 
@@ -30,5 +33,6 @@ import JumpToLatest from './JumpToLatest.vue'
 import StreamTimeline from './StreamTimeline.vue'
 import PlanCard from './PlanCard.vue'
 import TerminalDrawer from './TerminalDrawer.vue'
+import ProjectTerminal from './ProjectTerminal.vue'
 import ComposerWrap from './ComposerWrap.vue'
 </script>

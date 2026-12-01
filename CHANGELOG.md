@@ -7,6 +7,14 @@ which is what the in-app update sheet shows before installing. Add the section
 before running `npm run release`; the release stops if it is missing, because a
 feed with empty notes tells the user nothing.
 
+## 1.4.3
+
+- Added an integrated project terminal powered by Tauri's native Rust PTY (`portable-pty` in `pty.rs` and `lib.rs` with Job Object and exit cleanup) and an `xterm.js` floating glass slip (`ProjectTerminal.vue`, `projectTerminal.ts`), opened from a new terminal button beside `Search in messages` in the chat header (`StreamHead.vue`). Launches in the active project root directory, supports `ps`/`cmd` switching, one-click `cd` sync on project change, left/bottom/corner drag resizing, expand/restore, and Light/Dark theme synchronization.
+- Moved the **Token Balance** section (total count, segmented ribbon, and `input tokens` / `cache hit` / `output tokens` / `live rate` metrics) from the right-dock Usage panel (`UsagePane.vue`) to the Context panel (`ContextPane.vue`) above `skills loaded`.
+- Unified the top-bar **MCP**, **Experience Ledger**, **Notifications**, and **Appearance** sheets along with the **Forward to session** dialog (`McpPanel.vue`, `LedgerPanel.vue`, `NotifySheet.vue`, `ThemeSheet.vue`, `ForwardSessionDialog.vue`, `app.css`) with the Command Palette's frosted-glass material (`var(--glass)` + `backdrop-filter: blur(26px) saturate(1.4)` and translucent inner surfaces), and removed the redundant footer selection hint from `ForwardSessionDialog.vue`.
+- Renamed the Tauri bundle `productName` from `pebble-orbit` to `pebble-agent` (`tauri.conf.json`) and updated `publish.mjs` to match the configured `productName` when selecting the built NSIS installer.
+- Updated the Tauri application icons (`frontend/src-tauri/icons/`) from `PE` to `PA` across `icon-source.svg` and all generated desktop/mobile icon assets.
+
 ## 1.4.2
 
 - Redesigned the remaining right-dock panels (`LlmPane.vue`, `UsagePane.vue`, `ContextPane.vue`, and `NotesPane.vue`) in a unified minimalist open-paper style:

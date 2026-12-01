@@ -34,13 +34,18 @@ const args = process.argv.slice(2).filter(a => a !== '--version' && a !== '-v')
 const asked = args.find(a => /^\d+\.\d+\.\d+$/.test(a))
 if (asked) {
   const text = await readFile(confPath, 'utf8')
-  const next = text.replace(/("version"\s*:\s*")[^"]+(")/, `$1${asked}$2`)
-  if (next === text) {
+  const versionRe = /("version"\s*:\s*")[^"]+(")/
+  if (!versionRe.test(text)) {
     console.error('tauri.conf.json has no "version" field to update')
     process.exit(1)
   }
-  await writeFile(confPath, next, 'utf8')
-  console.log(`version -> ${asked}`)
+  const next = text.replace(versionRe, `$1${asked}$2`)
+  if (next !== text) {
+    await writeFile(confPath, next, 'utf8')
+    console.log(`version -> ${asked}`)
+  } else {
+    console.log(`version already ${asked}`)
+  }
 }
 
 if (!process.env.TAURI_SIGNING_PRIVATE_KEY && existsSync(keyPath)) {

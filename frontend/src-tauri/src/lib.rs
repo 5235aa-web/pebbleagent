@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Mutex;
 use tauri::Manager;
 
+mod pty;
+
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
 const HIGH_PRIORITY_CLASS: u32 = 0x00000080;
@@ -33,6 +35,8 @@ extern "system" {
 }
 
 const TH32CS_SNAPPROCESS: u32 = 0x00000002;
+const PROCESS_TERMINATE: u32 = 0x0001;
+const PROCESS_SET_QUOTA: u32 = 0x0100;
 const PROCESS_SET_INFORMATION: u32 = 0x0200;
 const MAX_PATH: usize = 260;
 
@@ -128,7 +132,7 @@ fn get_gateway_token() -> Option<String> {
     std::fs::read_to_string(path).ok().map(|s| s.trim().to_string())
 }
 
-fn kill_tree(pid: u32) {
+pub(crate) fn kill_tree(pid: u32) {
   // `status()` blocks until taskkill returns, so a caller that is about to
   // write over the executable knows the tree is already gone; `spawn()` only
   // queued the request and returned.
@@ -209,12 +213,29 @@ unsafe fn adopt_into_job(job: isize, child: &Child) {
   }
 }
 
+pub(crate) unsafe fn adopt_pid_into_job(pid: u32) {
+  let job = SIDECAR_JOB.load(Ordering::SeqCst);
+  if job == 0 { return; }
+  let handle = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, pid);
+  if handle != 0 {
+    let _ = AssignProcessToJobObject(job, handle);
+    CloseHandle(handle);
+  }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   unsafe { SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS); }
   let app = tauri::Builder::default()
     .plugin(tauri_plugin_shell::init())
-    .invoke_handler(tauri::generate_handler![get_gateway_token])
+    .manage(pty::PtyManager::default())
+    .invoke_handler(tauri::generate_handler![
+      get_gateway_token,
+      pty::pty_spawn,
+      pty::pty_write,
+      pty::pty_resize,
+      pty::pty_close
+    ])
     .setup(|app| {
       if cfg!(debug_assertions) {
         app.handle().plugin(
@@ -233,6 +254,8 @@ pub fn run() {
         app.handle().plugin(tauri_plugin_process::init())?;
       }
 
+      let job = unsafe { create_sidecar_job() };
+
       let exe_name = "pebble-backend-x86_64-pc-windows-msvc.exe";
       let sidecar = app.path().resource_dir()
         .unwrap_or_default()
@@ -243,7 +266,6 @@ pub fn run() {
         // the executable this instance is about to run, and it is also what an
         // installer would trip over later.
         kill_orphan_backends();
-        let job = unsafe { create_sidecar_job() };
 
         let mut cmd = StdCommand::new(sidecar);
         cmd.stdout(Stdio::null()).stderr(Stdio::null());
@@ -278,8 +300,9 @@ pub fn run() {
     .build(tauri::generate_context!())
     .expect("error while building tauri application");
 
-  app.run(|_app_handle, event| {
+  app.run(|app_handle, event| {
     if let tauri::RunEvent::Exit = event {
+      app_handle.state::<pty::PtyManager>().kill_all();
       if let Ok(mut guard) = SIDECAR_PID.lock() {
         if let Some(pid) = *guard {
           eprintln!("[pebble-backend] killing tree pid: {}", pid);

@@ -31,6 +31,7 @@ if (!token) {
 }
 
 const conf = JSON.parse(await readFile(confPath, 'utf8'))
+const productName = String(conf.productName || '').trim()
 const version = String(conf.version || '').trim()
 if (!version) {
   console.error(`No version in ${confPath}.`)
@@ -48,7 +49,8 @@ const files = await readdir(bundleDir)
    older builds around, and picking one of those uploads a stale installer under
    the new tag — or fails looking for a .sig that was never produced. */
 const installers = files.filter(f => f.endsWith('-setup.exe'))
-const installer = installers.find(f => f.includes(`_${version}_`))
+const installerPrefix = productName ? `${productName}_${version}_` : `_${version}_`
+const installer = installers.find(f => f.includes(installerPrefix))
 if (!installer) {
   console.error(`No ${version} installer in ${bundleDir}. Found: ${installers.join(', ') || 'none'}. Build version ${version} first.`)
   process.exit(1)
@@ -145,7 +147,7 @@ const release = await api(`https://api.github.com/repos/${OWNER}/${REPO}/release
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({
     tag_name: tag,
-    name: `Pebble Orbit ${version}`,
+    name: `Pebble Agent ${version}`,
     body: notes,
     draft: false,
     prerelease: false
