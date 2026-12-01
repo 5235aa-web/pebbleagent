@@ -27,39 +27,47 @@ def main() -> int:
             print(f"[FAIL] {name} {detail}")
 
     from agent_core.agent_chat_service_v2 import AgentChatServiceV2
-    from agent_core.agent_loader import load_agent_yaml, clear_agent_cache
+    from agent_core.agent_loader import (
+        AgentDefinition,
+        ToolPermissions,
+        clear_agent_cache,
+        load_agent_yaml,
+    )
+    from agent_core.tool_definitions import get_tools_definition
 
     clear_agent_cache()
-    chat_def = load_agent_yaml("chat_agent")
     code_def = load_agent_yaml("code_agent")
+    restricted_def = AgentDefinition(
+        name="readonly_agent",
+        description="Read-only policy verification agent",
+        tools=ToolPermissions(
+            enforce=True,
+            allowed=["read_file", "grep", "glob", "web_search", "fetch_url"],
+        ),
+    )
 
     # Bypass __init__ (no full service boot needed); only attrs used by _get_tools_definition
     svc = AgentChatServiceV2.__new__(AgentChatServiceV2)
     svc._mcp_initialized = False
     svc._mcp_manager = None
 
-    # 1. chat_agent: schema filtered by the YAML allowlist
-    from agent_core.tool_definitions import get_tools_definition
-
+    # 1. restricted agent: schema filtered by allowlist
     base_names = {t["function"]["name"] for t in get_tools_definition()}
-    result = svc._get_tools_definition(chat_def)
+    result = svc._get_tools_definition(restricted_def)
     names = {t["function"]["name"] for t in result}
-    print(f"[INFO] chat_agent schema tool count: {len(names)}")
+    print(f"[INFO] restricted schema tool count: {len(names)}")
 
-    # 白名单里的内置工具必须全部出现在过滤结果里
-    # （MCP 工具是运行时注册的，不在静态 schema 中，故不参与比较）
-    allowed_internal = {t for t in chat_def.tools.allowed if t in base_names}
+    allowed_internal = {t for t in restricted_def.tools.allowed if t in base_names}
     missing = sorted(allowed_internal - names)
-    check("chat_agent schema includes every allowed internal tool", not missing, f"missing {missing}")
+    check("restricted schema includes every allowed internal tool", not missing, f"missing {missing}")
 
-    # 写类与执行类工具必须被过滤掉
     forbidden = {
         "write_file", "edit_file", "delete_file", "move_file",
         "execute_code", "powershell",
         "browser_download",
     }
     leaked = sorted(forbidden & names)
-    check("chat_agent schema excludes write and exec tools", not leaked, f"leaked {leaked}")
+    check("restricted schema excludes write and exec tools", not leaked, f"leaked {leaked}")
 
     # 2. code_agent: empty allowlist -> no filtering (full list)
     result2 = svc._get_tools_definition(code_def)

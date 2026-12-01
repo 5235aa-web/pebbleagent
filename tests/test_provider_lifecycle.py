@@ -132,6 +132,7 @@ def main() -> int:
           f"{main_cfg.get('base_url')}")
 
     # ---- a different agent keeps its own model owner ----
+    import agent_core.agent_loader as agent_loader
     providers([
         {"id": "a", "provider": "alpha", "apiKey": "ka",
          "baseUrl": "https://alpha.example/v1", "models": ["model-a"]},
@@ -140,20 +141,32 @@ def main() -> int:
     ], 0)
     write("agent_model_config.json", {"version": "1.0", "agents": {
         "code_agent": {"model_source": "model-a", "custom_model": None},
-        "chat_agent": {"model_source": "model-b", "custom_model": None},
+        "review_agent": {"model_source": "model-b", "custom_model": None},
     }})
     old_agent = srv._current_agent
-    srv._current_agent = "chat_agent"
-    chat_cfg = load_llm_config("chat_agent")
-    check("per-agent model keeps its own provider",
-          chat_cfg.get("base_url") == "https://beta.example/v1"
-          and chat_cfg.get("model") == "model-b",
-          f"{chat_cfg.get('base_url')} / {chat_cfg.get('model')}")
-    switched = call("agent.switch", {"name": "chat_agent"})["result"]
-    check("agent switch aligns the active provider card",
-          switched.get("ok") is True and read_providers().get("activeProviderIndex") == 1,
-          f"{switched} / {read_providers().get('activeProviderIndex')}")
-    srv._current_agent = old_agent
+    orig_agents_dir = agent_loader.AGENTS_DIR
+    agent_tmp = pathlib.Path(TMP) / "agents"
+    agent_tmp.mkdir(exist_ok=True)
+    shutil.copy2(orig_agents_dir / "code_agent.yaml", agent_tmp / "code_agent.yaml")
+    (agent_tmp / "review_agent.yaml").write_text(
+        "name: review_agent\ndescription: Review agent\n",
+        encoding="utf-8",
+    )
+    try:
+        agent_loader.AGENTS_DIR = agent_tmp
+        srv._current_agent = "review_agent"
+        review_cfg = load_llm_config("review_agent")
+        check("per-agent model keeps its own provider",
+              review_cfg.get("base_url") == "https://beta.example/v1"
+              and review_cfg.get("model") == "model-b",
+              f"{review_cfg.get('base_url')} / {review_cfg.get('model')}")
+        switched = call("agent.switch", {"name": "review_agent"})["result"]
+        check("agent switch aligns the active provider card",
+              switched.get("ok") is True and read_providers().get("activeProviderIndex") == 1,
+              f"{switched} / {read_providers().get('activeProviderIndex')}")
+    finally:
+        agent_loader.AGENTS_DIR = orig_agents_dir
+        srv._current_agent = old_agent
 
     # ---- deleting the active provider repairs the agent model and keeps extras ----
     providers([
@@ -332,19 +345,21 @@ def main() -> int:
     check("corrupt user file returns empty, not bundled samples",
           data.get("providers") == [], f"{data}")
 
-    # ---- agent selection persists and restores ----
+    # ---- agent selection persists, restores, and rejects unknown agents ----
     write("llm_providers.json", {"providers": [
         {"id": "a", "provider": "alpha", "apiKey": "k",
          "baseUrl": "https://alpha.example/v1", "models": ["m"]}], "activeProviderIndex": 0})
     agent("m")
-    switched = call("agent.switch", {"name": "chat_agent"})["result"]
-    check("agent switch accepts a real agent", switched.get("ok") is True, f"{switched}")
+    rejected = call("agent.switch", {"name": "chat_agent"})["result"]
+    check("agent switch rejects removed agent", rejected.get("ok") is False, f"{rejected}")
+    switched = call("agent.switch", {"name": "code_agent"})["result"]
+    check("agent switch accepts code_agent", switched.get("ok") is True, f"{switched}")
     with open(pathlib.Path(TMP) / "agent_model_config.json", encoding="utf-8") as f:
         cfg = json.load(f)
-    check("agent selection is persisted", cfg.get("current_agent") == "chat_agent", f"{cfg.get('current_agent')}")
-    srv._current_agent = "code_agent"
+    check("agent selection is persisted", cfg.get("current_agent") == "code_agent", f"{cfg.get('current_agent')}")
+    srv._current_agent = "placeholder_agent"
     srv.restore_current_agent()
-    check("agent selection is restored", srv._current_agent == "chat_agent", srv._current_agent)
+    check("agent selection is restored", srv._current_agent == "code_agent", srv._current_agent)
 
     print()
     if failed:
