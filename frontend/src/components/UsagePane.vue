@@ -1,122 +1,226 @@
 <template>
   <!-- Pricing rows are rendered from the gateway table, not the prototype copy. -->
-        <div class="dr-pane" data-pane="usage">
-          <div class="usage-hero">
-            <div class="usage-ring">
-              <svg width="74" height="74" viewBox="0 0 74 74">
-                <circle class="t" cx="37" cy="37" r="30" pathLength="100"></circle>
-                <circle class="f" cx="37" cy="37" r="30" pathLength="100" :style="{ strokeDashoffset: ringOffset }"></circle>
-              </svg>
-              <div class="lbl"><b>{{ usage.contextLimit ? usage.contextPct + '%' : '—' }}</b><span>context</span></div>
-            </div>
-            <div class="usage-info">
-              <div class="usage-top">
-                <div class="usage-big">{{ fmtMoney(usage.costToday) }} <small>today</small></div>
-                <div class="cur-switch">
-                  <button :class="{ on: usage.displayCurrency === 'cny' }" @click="setDisplayCurrency('cny')">CNY</button>
-                  <button :class="{ on: usage.displayCurrency === 'usd' }" @click="setDisplayCurrency('usd')">USD</button>
-                </div>
-              </div>
-              <div class="usage-sub">{{ usage.tokensIn.toLocaleString() }} in / {{ usage.tokensOut.toLocaleString() }} out · {{ usage.calls }} calls</div>
-              <div class="usage-tags">
-                <div class="usage-tag">
-                  <svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>
-                  {{ priced ? 'priced · ' + tier : 'unpriced · ' + tier }}
-                </div>
-                <label class="usage-rate" data-ftip="Exchange rate used when converting between CNY and USD">
-                  <span>1 USD =</span>
-                  <input
-                    type="number"
-                    min="0.01"
-                    step="0.01"
-                    :value="usage.cnyPerUsd"
-                    @change="onRateChange($event)"
-                    @keydown.enter.prevent="($event.target as HTMLInputElement).blur()"
-                  />
-                  <span>CNY</span>
-                </label>
-              </div>
-            </div>
+  <div class="dr-pane usage-pane" data-pane="usage">
+    <!-- 1. Editorial Spend & Context Masthead -->
+    <header class="us-mast">
+      <div class="us-mast-top">
+        <div class="us-eyebrow">
+          <span class="us-pulse" :class="{ unpriced: !priced }"></span>
+          <span>{{ priced ? 'priced · ' + tier : 'unpriced · ' + tier }}</span>
+        </div>
+        <div class="us-fx">
+          <label class="us-rate" data-ftip="Exchange rate used when converting between CNY and USD">
+            <span>1$=</span>
+            <input
+              type="number"
+              min="0.01"
+              step="0.01"
+              :value="usage.cnyPerUsd"
+              @change="onRateChange($event)"
+              @keydown.enter.prevent="($event.target as HTMLInputElement).blur()"
+            />
+            <span>¥</span>
+          </label>
+          <div class="us-cur">
+            <button type="button" :class="{ on: usage.displayCurrency === 'cny' }" @click="setDisplayCurrency('cny')">CNY</button>
+            <button type="button" :class="{ on: usage.displayCurrency === 'usd' }" @click="setDisplayCurrency('usd')">USD</button>
           </div>
+        </div>
+      </div>
 
-          <div class="stat-grid">
-            <div class="stat-box"><div class="k">input tokens</div><div class="v">{{ fmtTokens(usage.tokensIn) }} <small>· {{ inShare }}%</small></div></div>
-            <div class="stat-box"><div class="k">cache hit · session</div><div class="v">{{ fmtTokens(usage.cacheHit) }} <small>· {{ cacheRate }}% of input</small></div></div>
-            <div class="stat-box"><div class="k">output tokens</div><div class="v">{{ fmtTokens(usage.tokensOut) }} <small>· {{ outShare }}%</small></div></div>
-            <div class="stat-box"><div class="k">live rate</div><div class="v">{{ liveRate }} <small>tok/s</small></div></div>
+      <div class="us-hero">
+        <div class="us-hero-main">
+          <div class="us-hero-amt">
+            <span class="us-hero-num">{{ fmtMoney(focusCost) }}</span>
+            <span class="us-hero-win">{{ focusLabel }}</span>
           </div>
-
-          <!-- Money is one quantity measured over four windows, so the four sit
-               in a row and can be compared without moving the eye. -->
-          <div class="cost-strip">
-            <div class="cost-cell"><div class="k">session</div><div class="v">{{ fmtMoney(usage.sessionCost) }}</div></div>
-            <div class="cost-cell is-today"><div class="k">today</div><div class="v">{{ fmtMoney(usage.costToday) }}</div></div>
-            <div class="cost-cell"><div class="k">7 days</div><div class="v">{{ fmtMoney(usage.cost7d) }}</div></div>
-            <div class="cost-cell"><div class="k">30 days</div><div class="v">{{ fmtMoney(usage.cost30d) }}</div></div>
+          <div class="us-hero-sub">
+            {{ usage.tokensIn.toLocaleString() }} in · {{ usage.tokensOut.toLocaleString() }} out · {{ usage.calls }} calls
           </div>
+        </div>
+      </div>
+    </header>
 
-          <div class="section-h">call history</div>
-          <div class="bill-row" v-for="(row, i) in usage.history" :key="i">
-            <span class="bill-dot" :style="row.tint ? 'background:' + row.tint : ''"></span>
-            <span class="bill-model">{{ row.model }}</span>
-            <span class="bill-tok">{{ fmtTokens(row.tokensIn) }} / {{ fmtTokens(row.tokensOut) }}</span>
-            <span class="bill-cost">{{ fmtMoney(row.cost, row.currency) }}</span>
+    <!-- 2. Open-Paper 4-Window Spend Ledger -->
+    <div class="us-horizons">
+      <button
+        v-for="cell in horizonCells"
+        :key="cell.id"
+        type="button"
+        class="us-hcell"
+        :class="{ 'is-focus': focusHorizon === cell.id }"
+        @click="focusHorizon = cell.id"
+      >
+        <div class="k">{{ cell.label }}</div>
+        <div class="v">{{ fmtMoney(cell.value) }}</div>
+      </button>
+    </div>
+
+    <!-- 3. Workspace Body -->
+    <div class="us-body">
+      <!-- Token Balance Flow -->
+      <section>
+        <div class="us-sec-h">
+          <span class="us-sec-title">token balance</span>
+          <span class="us-sec-meta">{{ fmtTokens(usage.tokensIn + usage.tokensOut) }} total</span>
+        </div>
+        <div class="us-ribbon" :data-hover="hoverSegment || undefined">
+          <div class="us-seg uncached" :style="{ width: uncachedSharePct + '%' }"></div>
+          <div class="us-seg cached" :style="{ width: cachedSharePct + '%' }"></div>
+          <div class="us-seg output" :style="{ width: outputSharePct + '%' }"></div>
+        </div>
+        <div class="us-metrics">
+          <div
+            class="us-metric"
+            @mouseenter="hoverSegment = 'uncached'"
+            @mouseleave="hoverSegment = null"
+          >
+            <div class="mk"><span class="mdot" style="background: var(--ink-2)"></span>input tokens</div>
+            <div class="mv">{{ fmtTokens(usage.tokensIn) }} <small>{{ inShare }}%</small></div>
           </div>
+          <div
+            class="us-metric"
+            @mouseenter="hoverSegment = 'cached'"
+            @mouseleave="hoverSegment = null"
+          >
+            <div class="mk"><span class="mdot" style="background: var(--ok)"></span>cache hit</div>
+            <div class="mv">{{ fmtTokens(usage.cacheHit) }} <small>{{ cacheRate }}% of in</small></div>
+          </div>
+          <div
+            class="us-metric"
+            @mouseenter="hoverSegment = 'output'"
+            @mouseleave="hoverSegment = null"
+          >
+            <div class="mk"><span class="mdot" style="background: var(--accent)"></span>output tokens</div>
+            <div class="mv">{{ fmtTokens(usage.tokensOut) }} <small>{{ outShare }}%</small></div>
+          </div>
+          <div class="us-metric">
+            <div class="mk"><span class="mdot" style="background: var(--muted)"></span>live rate</div>
+            <div class="mv">{{ liveRate }} <small>tok/s</small></div>
+          </div>
+        </div>
+      </section>
 
-          <div class="section-h">models · rates &amp; windows
+      <!-- Call History -->
+      <section>
+        <div class="us-sec-h">
+          <span class="us-sec-title">call history</span>
+          <span class="us-sec-meta" v-if="usage.history.length">{{ usage.history.length }} recent</span>
+        </div>
+        <div v-if="visibleHistory.length" class="us-bill-list">
+          <div class="us-bill-row" v-for="(row, i) in visibleHistory" :key="i">
+            <span class="us-bill-dot" :style="row.tint ? { background: row.tint } : undefined"></span>
+            <span class="us-bill-model">{{ row.model }}</span>
+            <span class="us-bill-tok">{{ fmtTokens(row.tokensIn) }} / {{ fmtTokens(row.tokensOut) }}</span>
+            <span class="us-bill-cost">{{ fmtMoney(row.cost, row.currency) }}</span>
+          </div>
+        </div>
+        <div v-else class="px-empty">no calls yet</div>
+        <button
+          v-if="hiddenHistoryCount > 0"
+          type="button"
+          class="us-more-btn"
+          @click="showAllHistory = !showAllHistory"
+        >
+          {{ showAllHistory ? 'show fewer ▴' : `show ${hiddenHistoryCount} earlier calls ▾` }}
+        </button>
+      </section>
+
+      <!-- Models · Rates & Windows -->
+      <section>
+        <div class="us-sec-h">
+          <div class="us-sec-title">
+            <span>rates &amp; windows</span>
             <HelpTip title="Rates & Context Windows">
               <p>Configure per-model token rates (per 1M tokens), currency units (<code>CNY</code> / <code>USD</code>), and context window sizes (<code>ctx</code>).</p>
               <ul>
-                <li><strong>Model ID:</strong> Click <code>+ model</code> and enter the exact model ID used in chat, then click <strong>Save</strong>.</li>
-                <li><strong>Currency unit (<code>CNY</code> / <code>USD</code>):</strong> Use the header toggle to set the default unit for new models, or click the <code>CNY</code> / <code>USD</code> pill on any model card to switch that model independently (e.g. CNY for DeepSeek, USD for Claude/GPT). The top <code>CNY | USD</code> switch only converts display totals using the editable <code>1 USD = … CNY</code> rate.</li>
-                <li><strong>Context window (<code>ctx</code>):</strong> Enter total token limit (e.g. <code>200000</code>) so the context ring and usage % stay accurate.</li>
-                <li><strong>Rates (optional):</strong> Fill <code>cache miss</code>, <code>cache hit</code>, and <code>output</code> per period only for pay-as-you-go APIs.</li>
-                <li><strong>Subscriptions (e.g. OpenCode Go):</strong> Leave all rates blank and fill <strong>only <code>ctx</code></strong> — cost stays unpriced while context tracking still works.</li>
+                <li><strong>Model ID:</strong> Click <code>+ model</code> or expand any row to rename its exact chat model ID inline, then click <strong>Save</strong>.</li>
+                <li><strong>Currency unit:</strong> Header switch sets the default unit for new models; expand any row to switch that model independently between <code>CNY</code> and <code>USD</code>.</li>
+                <li><strong>Context window (<code>ctx</code>):</strong> Enter total token limit (e.g. <code>200000</code>) so context usage % stays accurate.</li>
+                <li><strong>Rates (optional):</strong> Fill <code>cache miss</code>, <code>cache hit</code>, and <code>output</code> per period for pay-as-you-go APIs.</li>
+                <li><strong>Subscriptions (e.g. OpenCode Go):</strong> Leave rates empty and fill only <code>ctx</code> — spend stays unpriced while context tracking still works.</li>
               </ul>
             </HelpTip>
-            <div class="px-cur-wrap" id="pxCur">
-              <div class="px-seg px-cur-seg">
-                <button type="button" :class="{ on: defaultPricingCurrency === 'CNY' }" @click="setDefaultPricingCurrency('CNY')">CNY</button>
-                <button type="button" :class="{ on: defaultPricingCurrency === 'USD' }" @click="setDefaultPricingCurrency('USD')">USD</button>
-              </div>
-              <span class="px-per-m">· per 1M</span>
-            </div>
           </div>
-
-          <div class="px-bar">
-            <div class="px-seg" id="pxSeg">
-              <button :class="{ on: pricingPeriod === 'base' }" @click="pricingPeriod = 'base'">base</button>
-              <button :class="{ on: pricingPeriod === 'peak' }" @click="pricingPeriod = 'peak'">peak</button>
-              <button :class="{ on: pricingPeriod === 'off' }" @click="pricingPeriod = 'off'">off</button>
+          <div class="px-top-right">
+            <div class="us-cur">
+              <button
+                type="button"
+                :class="{ on: defaultPricingCurrency === 'CNY' }"
+                @click="setDefaultPricingCurrency('CNY')"
+              >CNY</button>
+              <button
+                type="button"
+                :class="{ on: defaultPricingCurrency === 'USD' }"
+                @click="setDefaultPricingCurrency('USD')"
+              >USD</button>
             </div>
-            <button class="px-add" id="pxAdd" @click="addModel">+ model</button>
+            <span class="px-per">· per 1M</span>
           </div>
+        </div>
 
-          <div class="px-list" id="pxList">
-            <article
-              v-for="row in pricingRows"
-              :key="row.name"
-              class="px-card"
-              :data-name="row.name"
-            >
-              <header class="px-head">
-                <span class="px-dot" :style="{ background: row.tint }"></span>
-                <input
-                  class="px-model px-name"
-                  :value="row.name"
-                  spellcheck="false"
-                  @change="renameModel(row.name, $event)"
-                  @keydown.enter.prevent="onNameEnter($event)"
-                />
-                <span class="px-prov" v-if="row.vendor">{{ row.vendor }}</span>
-                <button
-                  type="button"
-                  class="px-cur-pill"
-                  :class="row.currency.toLowerCase()"
-                  :data-ftip="'Pricing unit: ' + row.currency + ' (click to switch CNY / USD)'"
-                  @click="toggleModelCurrency(row.name)"
-                >{{ row.currency }}</button>
-                <label class="px-ctx">
+        <div class="px-toolbar">
+          <div class="px-periods">
+            <button
+              v-for="p in (['base', 'peak', 'off'] as const)"
+              :key="p"
+              type="button"
+              class="px-ptab"
+              :class="{ on: pricingPeriod === p }"
+              @click="pricingPeriod = p"
+            >{{ p }}</button>
+          </div>
+          <button type="button" class="px-add-btn" @click="addModel">+ model</button>
+        </div>
+
+        <div v-if="pricingRows.length">
+          <article
+            v-for="row in pricingRows"
+            :key="row.name"
+            class="px-item"
+            :class="{ open: expandedModel === row.name }"
+            :data-name="row.name"
+          >
+            <div class="px-item-row" @click="toggleExpand(row.name, $event)">
+              <span class="px-dot" :style="{ background: row.tint }"></span>
+              <input
+                v-if="expandedModel === row.name"
+                :ref="el => setNameInputRef(row.name, el)"
+                class="px-row-name-inp"
+                :value="row.name"
+                spellcheck="false"
+                @click.stop
+                @change="renameModel(row.name, $event)"
+                @keydown.enter.prevent="onNameEnter($event)"
+              />
+              <span v-else class="px-row-name">{{ row.name }}</span>
+              <span
+                v-if="expandedModel !== row.name"
+                class="px-summary"
+                :class="{ muted: !row.block }"
+              >{{ row.summary }}</span>
+              <span
+                v-if="expandedModel !== row.name && row.contextLimit"
+                class="px-ctx-chip"
+              >{{ fmtTokens(Number(row.contextLimit)) }}</span>
+              <span class="px-chev">›</span>
+            </div>
+
+            <div v-if="expandedModel === row.name" class="px-drawer">
+              <div class="px-drawer-top">
+                <div class="us-cur">
+                  <button
+                    type="button"
+                    :class="{ on: row.currency === 'CNY' }"
+                    @click="setModelCurrency(row.name, 'CNY')"
+                  >CNY</button>
+                  <button
+                    type="button"
+                    :class="{ on: row.currency === 'USD' }"
+                    @click="setModelCurrency(row.name, 'USD')"
+                  >USD</button>
+                </div>
+                <label class="px-ctx-edit" data-ftip="Context window limit (tokens)">
                   <span>ctx</span>
                   <input
                     type="number"
@@ -127,29 +231,67 @@
                     @change="setContextLimit(row.name, $event)"
                   />
                 </label>
-                <button class="px-del" data-tip="Delete" @click="dropModel(row.name)">&#215;</button>
-              </header>
-              <div v-if="row.block" class="px-cells">
-                <label class="px-cell"><span>cache miss</span><input :value="row.block.input" @change="setRate(row.name, 'input', $event)" /></label>
-                <label class="px-cell"><span>cache hit</span><input :value="row.block.cache_hit" @change="setRate(row.name, 'cache_hit', $event)" /></label>
-                <label class="px-cell"><span>output</span><input :value="row.block.output" @change="setRate(row.name, 'output', $event)" /></label>
+                <button type="button" class="px-del-btn" @click="dropModel(row.name)">Delete</button>
               </div>
-              <div v-else class="px-cells">
-                <button class="px-addrate" @click="addRate(row.name)">+ {{ pricingPeriod }} rate</button>
-              </div>
-            </article>
-            <div v-if="!pricingRows.length" class="px-norate px-empty">no models in the pricing table</div>
-          </div>
 
-          <div class="px-foot">
-            <span class="px-hint">{{ pricingNote }}</span>
-            <button class="px-save" id="pxSave" :disabled="pricingSaving || !pricingDirty" @click="saveTable">{{ pricingSaving ? 'Saving…' : 'Save' }}</button>
-          </div>
+              <div v-if="row.block" class="px-rate-grid">
+                <label class="px-field">
+                  <span>cache miss</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    :value="row.block.input"
+                    @change="setRate(row.name, 'input', $event)"
+                  />
+                </label>
+                <label class="px-field">
+                  <span>cache hit</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    :value="row.block.cache_hit"
+                    @change="setRate(row.name, 'cache_hit', $event)"
+                  />
+                </label>
+                <label class="px-field">
+                  <span>output</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    :value="row.block.output"
+                    @change="setRate(row.name, 'output', $event)"
+                  />
+                </label>
+              </div>
+              <button v-else type="button" class="px-addrate-btn" @click="addRate(row.name)">
+                + add {{ pricingPeriod }} rate
+              </button>
+            </div>
+          </article>
         </div>
+        <div v-else class="px-empty">no models in the pricing table</div>
+      </section>
+    </div>
+
+    <!-- 4. Sticky Action Bar -->
+    <footer class="us-foot">
+      <span v-if="pricingError" class="us-status-err">{{ pricingError }}</span>
+      <button
+        type="button"
+        class="us-save"
+        :class="{ dirty: pricingDirty }"
+        :disabled="pricingSaving || !pricingDirty"
+        @click="saveTable"
+      >{{ pricingSaving ? 'Saving…' : 'Save' }}</button>
+    </footer>
+  </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { usage as usageState, llm, fmtTokens, fmtMoney, setDisplayCurrency, setExchangeRate } from '../data/panels'
 import { streamState } from '../data/stream'
 import { formatRate, getConfig, savePricing, saveExchangeRate, refreshLlm, refreshPanes } from '../data/wire'
@@ -158,24 +300,43 @@ import HelpTip from './HelpTip.vue'
 
 const usage = usageState
 
-/* The arc is a stroke over pathLength=100, so the dash offset is the fill in
-   percent. It has to be driven by the same number the label prints: the offset
-   was a fixed 33 in CSS, so a session at 4% still drew a two-thirds ring. An
-   unreported window leaves it empty instead. */
-const ringOffset = computed(() => (usage.contextLimit ? 100 - usage.contextPct : 100))
-const total = computed(() => usage.tokensIn + usage.tokensOut || 1)
+type HorizonId = 'session' | 'today' | '7d' | '30d'
+const focusHorizon = ref<HorizonId>('today')
+const hoverSegment = ref<'uncached' | 'cached' | 'output' | null>(null)
+const showAllHistory = ref(false)
+const HISTORY_PREVIEW = 4
 
-/* Two decimals, each rounded on its own. Whole percent turned a 79.1M/350.6k
-   split into "100% / 0%", which reads as if nothing was ever written back.
-   Rounding independently keeps each figure honest about its own share; deriving
-   one from 100 minus the other just hands it the other's rounding error. */
+const horizonCells = computed(() => [
+  { id: 'session' as HorizonId, label: 'session', value: usage.sessionCost },
+  { id: 'today' as HorizonId, label: 'today', value: usage.costToday },
+  { id: '7d' as HorizonId, label: '7 days', value: usage.cost7d },
+  { id: '30d' as HorizonId, label: '30 days', value: usage.cost30d }
+])
+
+const focusCost = computed(() => {
+  if (focusHorizon.value === 'session') return usage.sessionCost
+  if (focusHorizon.value === '7d') return usage.cost7d
+  if (focusHorizon.value === '30d') return usage.cost30d
+  return usage.costToday
+})
+
+const focusLabel = computed(() => {
+  if (focusHorizon.value === 'session') return 'session'
+  if (focusHorizon.value === '7d') return '7 days'
+  if (focusHorizon.value === '30d') return '30 days'
+  return 'today'
+})
+
+const total = computed(() => usage.tokensIn + usage.tokensOut || 1)
 const inShare = computed(() => ((usage.tokensIn / total.value) * 100).toFixed(2))
 const outShare = computed(() => ((usage.tokensOut / total.value) * 100).toFixed(2))
 
-/* Session-wide cache hit rate. `tokensIn` is the full input the gateway bills
-   (cached + uncached, see `SUM(input_tokens + cache_hit_tokens)`), so the hit
-   share divides straight into it. Clamped because a stale pair of payloads can
-   briefly report a hit count from a newer session than the denominator. */
+const cachedIn = computed(() => Math.min(usage.cacheHit || 0, usage.tokensIn || 0))
+const uncachedIn = computed(() => Math.max(0, (usage.tokensIn || 0) - cachedIn.value))
+const uncachedSharePct = computed(() => ((uncachedIn.value / total.value) * 100).toFixed(2))
+const cachedSharePct = computed(() => ((cachedIn.value / total.value) * 100).toFixed(2))
+const outputSharePct = computed(() => (((usage.tokensOut || 0) / total.value) * 100).toFixed(2))
+
 const cacheRate = computed(() => {
   const hit = usage.cacheHit || 0
   const input = usage.tokensIn || 0
@@ -183,20 +344,19 @@ const cacheRate = computed(() => {
   return Math.min(100, (hit / input) * 100).toFixed(1)
 })
 
-/* Pricing comes from the table the gateway loaded out of model_pricing.json. A
-   model with no entry has no rate at all, which is the honest state for a
-   subscription provider whose cost only exists in its own dashboard. A model
-   with a second tier reports the tier this request actually bills at, judged by
-   the prompt size against the threshold the gateway sent. */
+const visibleHistory = computed(() =>
+  showAllHistory.value ? usage.history : usage.history.slice(0, HISTORY_PREVIEW)
+)
+const hiddenHistoryCount = computed(() =>
+  Math.max(0, usage.history.length - HISTORY_PREVIEW)
+)
+
 const pricingOf = computed(() => {
   const table = llm.pricing as
     | Record<string, { input?: number; cache_hit?: number; output?: number; tier_threshold?: number; priced?: boolean }>
     | undefined
   const name = streamState.model || llm.model || ''
   const entry = name && table ? table[name] : undefined
-  /* A row exists for every entry in the price table, including one that only
-     holds a context window, so presence is not proof of a rate. Older backends
-     send no flag, hence the null check on the three rates. */
   const known = Boolean(
     entry && (entry.priced ?? (entry.input != null || entry.cache_hit != null || entry.output != null))
   )
@@ -210,16 +370,9 @@ const tier = computed(() => {
   return prompt >= threshold ? 'high tier' : 'standard tier'
 })
 
-/* Same source as the island: one measurement, two readouts. */
 const liveRate = computed(() => formatRate())
 
-/* ---- pricing table ----
-
-   `model_pricing.json` holds one entry per model with a block per billing
-   period, and `pricing.save` validates those blocks verbatim. The pane
-   therefore edits the raw table from `config.get` instead of a flattened list,
-   which is what keeps `pricing_peak` / `pricing_tier_high` from being dropped
-   on save. */
+/* ---- pricing table ---- */
 
 type RateBlock = {
   input_per_million?: number
@@ -231,9 +384,6 @@ type PricingEntry = {
   pricing_peak?: RateBlock
   pricing_offpeak?: RateBlock
   pricing_tier_high?: RateBlock
-  /* Window size in tokens, typed by hand. Kept beside the rates because this
-     table is the one place that lists models, but it is not a price: a row with
-     only this field bills nothing and stays unpriced. */
   context_limit?: number
   currency?: string
   provider?: string
@@ -246,27 +396,31 @@ function normCur(val: unknown, fallback = 'CNY'): 'CNY' | 'USD' {
   return fallback.toUpperCase() === 'USD' ? 'USD' : 'CNY'
 }
 
+function fmtRateCompact(val: unknown): string {
+  const n = Number(val ?? 0)
+  if (!Number.isFinite(n)) return '0'
+  return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0$/, '')
+}
+
 const pricingData = ref<{ models: Record<string, PricingEntry>; default_currency: 'CNY' | 'USD' }>({
   models: {},
   default_currency: 'CNY'
 })
 const defaultPricingCurrency = computed(() => normCur(pricingData.value.default_currency))
 const pricingPeriod = ref<'base' | 'peak' | 'off'>('base')
+const expandedModel = ref<string | null>(null)
 const pricingSaving = ref(false)
-const pricingHint = ref('')
-/* Models added during this session: removing one of those undoes a click, so it
-   needs no confirmation, while removing a stored model does. */
+const pricingError = ref('')
 const newModels = new Set<string>()
-/* What the gateway last handed over. Comparing against it is what makes "unsaved
-   edits" truthful instead of a guess. */
 const pricingBaseline = ref(JSON.stringify({ models: {}, default_currency: 'CNY' }))
 const pricingDirty = computed(() => JSON.stringify(pricingData.value) !== pricingBaseline.value)
-const pricingNote = computed(() => {
-  if (pricingSaving.value) return 'saving…'
-  if (pricingHint.value) return pricingHint.value
-  return pricingDirty.value ? 'unsaved edits · save to apply' : 'edits apply to the active period'
-})
 const TINTS = ['var(--accent)', 'var(--teal)', 'var(--gold)']
+const nameInputRefs = new Map<string, HTMLInputElement>()
+
+function setNameInputRef(name: string, el: unknown): void {
+  if (el instanceof HTMLInputElement) nameInputRefs.set(name, el)
+  else nameInputRefs.delete(name)
+}
 
 const pricingRows = computed(() =>
   Object.keys(pricingData.value.models || {}).map((name, i) => {
@@ -277,12 +431,15 @@ const pricingRows = computed(() =>
         : pricingPeriod.value === 'peak'
           ? entry.pricing_peak
           : entry.pricing_offpeak
+    const summary = block
+      ? `${fmtRateCompact(block.input_per_million)} / ${fmtRateCompact(block.cache_hit_per_million)} / ${fmtRateCompact(block.output_per_million)}`
+      : 'ctx only'
     return {
       name,
-      vendor: String(entry.provider || entry.vendor || ''),
       currency: normCur(entry.currency, defaultPricingCurrency.value),
       tint: TINTS[i % TINTS.length],
       contextLimit: entry.context_limit ?? '',
+      summary,
       block: block
         ? {
             input: Number(block.input_per_million ?? 0).toFixed(2),
@@ -296,9 +453,6 @@ const pricingRows = computed(() =>
 
 let pricingRetries = 0
 
-/** The pane mounts before the socket handshake finishes, so an empty answer is
-    retried for a few seconds instead of leaving the table blank for the rest of
-    the session. */
 async function loadPricing(): Promise<void> {
   const raw = (await getConfig('pricing')) as
     | {
@@ -308,8 +462,6 @@ async function loadPricing(): Promise<void> {
         cny_per_usd?: number
       }
     | null
-  // `config.get` answers `{ pricing: {...}, period, cn_holidays }`, so the table
-  // can arrive either at the root or under `pricing`.
   const payload = raw?.pricing ?? raw
   if (typeof payload?.cny_per_usd === 'number' && payload.cny_per_usd > 0) {
     setExchangeRate(payload.cny_per_usd)
@@ -322,9 +474,6 @@ async function loadPricing(): Promise<void> {
     return
   }
   pricingRetries = 0
-  /* The table can arrive after the user started editing it: the first read is
-     retried while the socket comes up, and "+ model" works on the empty shape.
-     Replacing the editor would throw that work away, so the user picks a side. */
   if (pricingDirty.value) {
     const useStored = await askConfirm({
       title: 'Pricing table loaded',
@@ -343,42 +492,39 @@ async function loadPricing(): Promise<void> {
   newModels.clear()
 }
 
-/* A block must carry all three rates or `pricing.save` rejects the whole table,
-   so a period created on first touch starts at zero instead of empty. Editing
-   one cell of a new peak block used to be unsaveable. */
 const EMPTY_BLOCK = (): RateBlock => ({
   input_per_million: 0,
   cache_hit_per_million: 0,
   output_per_million: 0
 })
 
-/** The block the active period edits, created on first touch so a model that
-    only has a base rate can gain a peak one. */
 function blockOf(entry: PricingEntry): RateBlock {
   if (pricingPeriod.value === 'base') return (entry.pricing ||= EMPTY_BLOCK())
   if (pricingPeriod.value === 'peak') return (entry.pricing_peak ||= EMPTY_BLOCK())
   return (entry.pricing_offpeak ||= EMPTY_BLOCK())
 }
 
+function toggleExpand(name: string, ev: MouseEvent): void {
+  const target = ev.target as HTMLElement | null
+  if (target?.closest('input')) return
+  expandedModel.value = expandedModel.value === name ? null : name
+}
+
 function setRate(name: string, key: 'input' | 'cache_hit' | 'output', ev: Event): void {
   const entry = pricingData.value.models[name]
   if (!entry) return
   const value = parseFloat((ev.target as HTMLInputElement).value)
-  blockOf(entry)[(key + '_per_million') as keyof RateBlock] = Number.isFinite(value) ? value : 0
+  blockOf(entry)[(key + '_per_million') as keyof RateBlock] = Number.isFinite(value) ? Math.max(0, value) : 0
+  pricingError.value = ''
 }
 
-/** Creates the rate block for the period on screen. Kept behind a click so a row
-    that only holds a window never gains a zero rate by accident. */
 function addRate(name: string): void {
   const entry = pricingData.value.models[name]
   if (!entry) return
   blockOf(entry)
-  pricingHint.value = `set the ${pricingPeriod.value} rates, then save`
+  pricingError.value = ''
 }
 
-/** Window size belongs to the model, not to a billing period. Clearing the field
-    drops the override so the backend falls back to its name heuristics instead
-    of treating an empty box as a zero-token window. */
 function setContextLimit(name: string, ev: Event): void {
   const entry = pricingData.value.models[name]
   if (!entry) return
@@ -386,26 +532,24 @@ function setContextLimit(name: string, ev: Event): void {
   const raw = input.value.trim()
   if (!raw) {
     delete entry.context_limit
+    pricingError.value = ''
     return
   }
   const value = Math.round(Number(raw))
   if (!Number.isFinite(value) || value <= 0) {
     delete entry.context_limit
     input.value = ''
-    pricingHint.value = 'window must be a positive number of tokens'
+    pricingError.value = 'window must be a positive number of tokens'
     return
   }
   entry.context_limit = value
+  pricingError.value = ''
 }
 
-/** Enter commits the name the same way leaving the field does. */
 function onNameEnter(ev: KeyboardEvent): void {
   ;(ev.target as HTMLInputElement).blur()
 }
 
-/** Renames a model in the table being edited. The table is a map keyed by model
-    name, so a duplicate would silently merge two rate sets: a name that already
-    exists is refused and the field snaps back. */
 function renameModel(from: string, ev: Event): void {
   const input = ev.target as HTMLInputElement
   const next = input.value.trim()
@@ -416,29 +560,32 @@ function renameModel(from: string, ev: Event): void {
   const models = pricingData.value.models
   if (models[next]) {
     input.value = from
-    pricingHint.value = `"${next}" already exists`
+    pricingError.value = `"${next}" already exists`
     return
   }
-  models[next] = models[from]
-  delete models[from]
+  const rebuilt: Record<string, PricingEntry> = {}
+  for (const key of Object.keys(models)) {
+    rebuilt[key === from ? next : key] = models[key]
+  }
+  pricingData.value.models = rebuilt
   if (newModels.has(from)) {
     newModels.delete(from)
     newModels.add(next)
   }
-  pricingHint.value = `renamed to ${next} · save to apply`
+  if (expandedModel.value === from) expandedModel.value = next
+  pricingError.value = ''
 }
 
 function setDefaultPricingCurrency(cur: 'CNY' | 'USD'): void {
   pricingData.value.default_currency = cur
-  pricingHint.value = `default unit set to ${cur} · save to apply`
+  pricingError.value = ''
 }
 
-function toggleModelCurrency(name: string): void {
+function setModelCurrency(name: string, cur: 'CNY' | 'USD'): void {
   const entry = pricingData.value.models[name]
   if (!entry) return
-  const current = normCur(entry.currency, defaultPricingCurrency.value)
-  entry.currency = current === 'CNY' ? 'USD' : 'CNY'
-  pricingHint.value = `${name} unit set to ${entry.currency} · save to apply`
+  entry.currency = cur
+  pricingError.value = ''
 }
 
 async function onRateChange(ev: Event): Promise<void> {
@@ -458,16 +605,19 @@ function addModel(): void {
   let n = 1
   while (pricingData.value.models['new-model-' + n]) n++
   const name = 'new-model-' + n
-  /* No price block by default. A row may exist only to hold a window, and a
-     zero rate would read as "priced at zero" instead of "unpriced"; the block
-     appears the moment a rate is typed. */
   pricingData.value.models[name] = { currency: defaultPricingCurrency.value }
   newModels.add(name)
-  pricingHint.value = `added ${name} (${defaultPricingCurrency.value}) · set its rates or window, then save`
+  expandedModel.value = name
+  pricingError.value = ''
+  void nextTick(() => {
+    const el = nameInputRefs.get(name)
+    if (el) {
+      el.focus()
+      el.select()
+    }
+  })
 }
 
-/** Removing a stored model edits the table that gets written on Save, so it asks
-    first. A model added in this session is one click to take back, no prompt. */
 async function dropModel(name: string): Promise<void> {
   if (!newModels.has(name)) {
     const ok = await askConfirm({
@@ -481,13 +631,14 @@ async function dropModel(name: string): Promise<void> {
   }
   delete pricingData.value.models[name]
   newModels.delete(name)
-  pricingHint.value = ''
+  if (expandedModel.value === name) expandedModel.value = null
+  pricingError.value = ''
 }
 
 async function saveTable(): Promise<void> {
   if (pricingSaving.value) return
   pricingSaving.value = true
-  pricingHint.value = 'saving…'
+  pricingError.value = ''
   const res = await savePricing(
     pricingData.value.models as unknown as Record<string, unknown>,
     pricingData.value.default_currency,
@@ -495,23 +646,13 @@ async function saveTable(): Promise<void> {
   )
   pricingSaving.value = false
   if (!res.ok) {
-    /* Keep the reason on screen. A rejected table used to read as saved, and a
-       note that cleared itself after three seconds would hide it again. */
-    pricingHint.value = 'save failed · ' + res.error
+    pricingError.value = 'save failed · ' + res.error
     return
   }
   pricingBaseline.value = JSON.stringify(pricingData.value)
   newModels.clear()
-  pricingHint.value = 'saved · applies to the next call'
-  /* The unpriced/flat-rate tag reads `llm.pricing`, which only refreshes with the
-     model options, so a save has to pull it again or the label keeps describing
-     the previous table. The table itself is not re-read: the editor already holds
-     exactly what the gateway accepted. */
   void refreshLlm()
   void refreshPanes()
-  window.setTimeout(() => {
-    if (pricingHint.value === 'saved · applies to the next call') pricingHint.value = ''
-  }, 3200)
 }
 
 onMounted(() => {
@@ -520,154 +661,739 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.section-h {
-  font-size: 12px;
-}
-.section-h .sh-note,
-.px-per-m {
-  font-size: 11px;
+/* Full-bleed open-paper layout inside .dr-content (12px padding) */
+.usage-pane.on {
+  display: flex;
+  flex-direction: column;
+  margin: -12px;
+  min-height: calc(100% + 24px);
 }
 
-.usage-ring .lbl b {
-  font-size: 16px;
+/* ============================================================
+   1. MASTHEAD — Editorial Spend + Context Orbit Ring
+   ============================================================ */
+.us-mast {
+  padding: 15px 18px 13px;
+  border-bottom: 1px solid var(--line);
 }
-.usage-ring .lbl span {
+
+.us-mast-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 11px;
+}
+
+.us-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
   font-size: 9.5px;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  min-width: 0;
 }
 
-.usage-big {
-  font-size: 26px;
+.us-pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+  flex: none;
 }
-.usage-big small {
-  font-size: 12px;
-}
-.usage-sub {
-  font-size: 11.5px;
-}
-
-.cur-switch button {
-  height: 21px;
-  padding: 0 8px;
-  font-size: 10.5px;
+.us-pulse.unpriced {
+  background: var(--muted);
 }
 
-.usage-tag {
-  font-size: 11px;
+.us-fx {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.us-cur {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 1.5px;
+  background: var(--surface-2);
+}
+.us-cur button {
+  background: none;
+  border: none;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
   padding: 2px 7px;
+  border-radius: 999px;
+  color: var(--muted);
+  cursor: pointer;
+  transition: color .16s var(--ease), background .16s var(--ease);
 }
-.usage-rate {
-  font-size: 11px;
-  padding: 2px 7px;
+.us-cur button:hover {
+  color: var(--ink);
 }
-.usage-rate input {
-  width: 40px;
-  font-size: 11px;
+.us-cur button.on {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(23, 19, 15, .08);
 }
 
-.stat-box {
-  padding: 9px 10px;
+.us-rate {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--muted);
+  padding: 2px 5px;
+  border-radius: 5px;
+  transition: background .16s var(--ease), color .16s var(--ease);
 }
-.stat-box .k {
+.us-rate:hover,
+.us-rate:focus-within {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+.us-rate input {
+  width: 34px;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line-strong);
+  border-radius: 0;
+  padding: 0;
+  outline: none;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.us-rate input:focus {
+  border-bottom-color: var(--accent);
+}
+.us-rate input::-webkit-outer-spin-button,
+.us-rate input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.us-rate input[type=number] {
+  -moz-appearance: textfield;
+}
+
+.us-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.us-hero-main {
+  min-width: 0;
+  flex: 1;
+}
+.us-hero-amt {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  line-height: 1;
+}
+.us-hero-num {
+  font-family: var(--font-serif);
+  font-size: 29px;
+  font-weight: 500;
+  letter-spacing: -.02em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.us-hero-win {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+  letter-spacing: .02em;
+}
+.us-hero-sub {
+  margin-top: 7px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ============================================================
+   2. HORIZON SPEND LEDGER — Open-Paper 4 Columns
+   ============================================================ */
+.us-horizons {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-bottom: 1px solid var(--line);
+}
+.us-hcell {
+  position: relative;
+  padding: 9px 10px 10px;
+  background: none;
+  border: 0;
+  border-right: 1px solid var(--line);
+  border-radius: 0;
+  text-align: left;
+  cursor: pointer;
+  transition: background .16s var(--ease);
+}
+.us-hcell:last-child { border-right: none; }
+.us-hcell:hover { background: var(--surface-2); }
+.us-hcell .k {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--muted);
+}
+.us-hcell .v {
+  margin-top: 3px;
+  font-family: var(--font-mono);
   font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
-.stat-box .v {
-  font-size: 14.5px;
+.us-hcell.is-focus::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: -1px;
+  height: 1.5px;
+  background: var(--accent);
 }
-.stat-box .v small {
-  font-size: 11px;
+.us-hcell.is-focus .k {
+  color: var(--accent);
 }
 
-.cost-cell {
-  padding: 8px 8px;
+/* ============================================================
+   3. WORKSPACE BODY & TOKEN BALANCE FLOW
+   ============================================================ */
+.us-body {
+  padding: 15px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  flex: 1 0 auto;
 }
-.cost-cell .k {
-  font-size: 11px;
+
+.us-sec-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
 }
-.cost-cell .v {
+.us-sec-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.us-sec-meta {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.us-ribbon {
+  height: 4px;
+  border-radius: 99px;
+  background: var(--surface-3);
+  display: flex;
+  overflow: hidden;
+  gap: 2px;
+  margin-bottom: 9px;
+}
+.us-seg {
+  height: 100%;
+  border-radius: 99px;
+  transition: width .45s var(--ease), opacity .18s var(--ease);
+}
+.us-seg.uncached { background: var(--ink-2); }
+.us-seg.cached { background: var(--ok); }
+.us-seg.output { background: var(--accent); }
+.us-ribbon[data-hover="uncached"] .us-seg:not(.uncached),
+.us-ribbon[data-hover="cached"] .us-seg:not(.cached),
+.us-ribbon[data-hover="output"] .us-seg:not(.output) {
+  opacity: .22;
+}
+
+.us-metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.us-metric {
+  padding: 8px 10px 8px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-bottom: 1px solid var(--line);
+  transition: background .15s var(--ease);
+}
+.us-metric:nth-child(even) {
+  padding-left: 12px;
+  padding-right: 0;
+  border-left: 1px solid var(--line);
+}
+.us-metric:nth-last-child(-n+2) {
+  border-bottom: none;
+}
+.us-metric .mk {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--muted);
+}
+.us-metric .mdot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex: none;
+}
+.us-metric .mv {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  font-family: var(--font-mono);
   font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.us-metric .mv small {
+  font-size: 9.5px;
+  font-weight: 400;
+  color: var(--muted);
 }
 
-.bill-row {
-  padding: 7px 2px;
-  font-size: 12px;
+/* ============================================================
+   4. CALL HISTORY
+   ============================================================ */
+.us-bill-list {
+  border-top: 1px solid var(--line);
 }
-.bill-model {
-  font-size: 12px;
+.us-bill-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6.5px 2px;
+  border-bottom: 1px solid var(--line);
+  font-family: var(--font-mono);
+  transition: background .14s var(--ease);
 }
-.bill-tok {
+.us-bill-row:hover { background: var(--surface-2); }
+.us-bill-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--accent);
+}
+.us-bill-model {
+  flex: 1;
+  min-width: 0;
   font-size: 11px;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.bill-cost {
-  font-size: 12px;
-  width: auto;
-  min-width: 58px;
+.us-bill-tok {
+  font-size: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.us-bill-cost {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink);
+  min-width: 54px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  flex: none;
 }
 
-.px-seg button {
-  height: 22px;
-  padding: 0 9px;
-  font-size: 11px;
-}
-.px-cur-seg button {
-  height: 21px;
-  padding: 0 7px;
-  font-size: 10.5px;
-}
-.px-add {
-  height: 24px;
-  padding: 0 10px;
-  font-size: 11px;
-}
-.px-card {
-  padding: 9px 10px;
-}
-.px-model {
-  font-size: 12px;
-}
-.px-prov {
-  font-size: 10.5px;
-  padding: 1px 4px;
-}
-.px-cur-pill {
-  height: 20px;
-  padding: 0 6px;
-  font-size: 10.5px;
-}
-.px-ctx {
-  padding: 1px 5px;
-}
-.px-ctx span {
+.us-more-btn {
+  margin-top: 4px;
+  width: 100%;
+  padding: 5px 0;
+  background: none;
+  border: 0;
+  font-family: var(--font-mono);
   font-size: 10px;
+  color: var(--muted);
+  text-align: center;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: color .15s var(--ease), background .15s var(--ease);
 }
-.px-ctx input {
-  width: 54px;
-  font-size: 11.5px;
+.us-more-btn:hover {
+  color: var(--ink);
+  background: var(--surface-2);
 }
-.px-del {
-  width: 20px;
-  height: 20px;
-  font-size: 14px;
+
+/* ============================================================
+   5. RATES & WINDOWS — Progressive-Disclosure Price Book
+   ============================================================ */
+.px-top-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
-.px-cell {
-  padding: 5px 7px;
+.px-per {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--muted);
 }
-.px-cell span {
+
+.px-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 2px;
+}
+
+.px-periods {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+}
+.px-ptab {
+  position: relative;
+  padding: 6px 1px 8px;
+  background: none;
+  border: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  cursor: pointer;
+  transition: color .16s var(--ease);
+}
+.px-ptab:hover { color: var(--ink); }
+.px-ptab.on {
+  color: var(--ink);
+  font-weight: 500;
+}
+.px-ptab.on::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1.5px;
+  background: var(--accent);
+}
+
+.px-add-btn {
+  background: none;
+  border: 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  padding: 4px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: color .15s var(--ease), background .15s var(--ease);
+}
+.px-add-btn:hover {
+  color: var(--ink);
+  background: var(--surface-2);
+}
+
+.px-item {
+  border-bottom: 1px solid var(--line);
+}
+.px-item-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8.5px 2px;
+  cursor: pointer;
+  transition: background .14s var(--ease);
+}
+.px-item-row:hover { background: var(--surface-2); }
+
+.px-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.px-row-name {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.px-row-name-inp {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: 0;
+  outline: none;
+  padding: 1px 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.px-row-name-inp:focus {
+  border-bottom-color: var(--accent);
+}
+
+.px-summary {
+  font-family: var(--font-mono);
   font-size: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  flex: none;
 }
-.px-cell input {
-  font-size: 12px;
+.px-summary.muted {
+  font-style: italic;
+  color: var(--faint);
 }
-.px-addrate {
+
+.px-ctx-chip {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--ink-2);
+  background: var(--surface-2);
+  padding: 1.5px 5px;
+  border-radius: 4px;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.px-chev {
   font-size: 11px;
-  padding: 6px 0;
+  color: var(--faint);
+  transition: transform .18s var(--ease), color .15s var(--ease);
+  flex: none;
+  width: 12px;
+  text-align: center;
 }
-.px-hint,
-.px-norate {
+.px-item.open .px-chev {
+  transform: rotate(90deg);
+  color: var(--ink);
+}
+
+/* Inline Editorial Drawer */
+.px-drawer {
+  padding: 4px 2px 12px 13px;
+  margin-left: 3px;
+  border-left: 1.5px solid color-mix(in srgb, var(--accent) 36%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: pxSlide .18s var(--ease);
+}
+@keyframes pxSlide {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.px-drawer-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.px-ctx-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  padding: 2px 0;
+}
+.px-ctx-edit:focus-within { border-bottom-color: var(--accent); }
+.px-ctx-edit input {
+  width: 56px;
+  background: none;
+  border: 0;
+  outline: none;
+  text-align: right;
+  font-family: var(--font-mono);
   font-size: 11px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
-.px-save {
-  height: 27px;
-  padding: 0 14px;
-  font-size: 11.5px;
+.px-ctx-edit input::-webkit-outer-spin-button,
+.px-ctx-edit input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.px-ctx-edit input[type=number] {
+  -moz-appearance: textfield;
+}
+
+.px-del-btn {
+  margin-left: auto;
+  background: none;
+  border: 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+  padding: 3px 7px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: color .14s var(--ease), background .14s var(--ease);
+}
+.px-del-btn:hover {
+  color: var(--err);
+  background: var(--err-soft);
+}
+
+.px-rate-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.px-field {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--line);
+  transition: border-color .15s var(--ease);
+}
+.px-field:focus-within { border-bottom-color: var(--accent); }
+.px-field span {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.px-field input {
+  width: 100%;
+  min-width: 0;
+  background: none;
+  border: 0;
+  outline: none;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.px-field input::-webkit-outer-spin-button,
+.px-field input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.px-field input[type=number] {
+  -moz-appearance: textfield;
+}
+
+.px-addrate-btn {
+  align-self: flex-start;
+  background: none;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+  padding: 4px 9px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 5px;
+  cursor: pointer;
+  transition: color .15s var(--ease), border-color .15s var(--ease), background .15s var(--ease);
+}
+.px-addrate-btn:hover {
+  color: var(--ink);
+  border-color: var(--ink-2);
+  background: var(--surface-2);
+}
+
+.px-empty {
+  padding: 10px 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  font-style: italic;
+}
+
+/* ============================================================
+   6. STICKY ACTION BAR
+   ============================================================ */
+.us-foot {
+  position: sticky;
+  bottom: -12px;
+  margin-top: auto;
+  padding: 10px 18px 12px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(8px);
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  z-index: 5;
+}
+.us-status-err {
+  margin-right: auto;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--err);
+}
+
+.us-save {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 5.5px 15px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  color: var(--muted);
+  background: var(--surface);
+  cursor: pointer;
+  transition: all .18s var(--ease);
+}
+.us-save:disabled {
+  opacity: .45;
+  cursor: default;
+}
+.us-save.dirty {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  box-shadow: 0 2px 10px -3px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.us-save.dirty:hover:not(:disabled) {
+  filter: brightness(1.06);
 }
 </style>

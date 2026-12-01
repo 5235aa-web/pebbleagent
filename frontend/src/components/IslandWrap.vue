@@ -2,7 +2,7 @@
     <div class="island-wrap">
       <div class="island" :class="{ busy, offline: !online }" id="island">
         <span class="island-pulse"></span>
-        <span class="island-text" v-if="busy && toolLabel">Running <b>{{ toolLabel }}</b><template v-if="stepTotal > 0"> · step {{ stepIndex }} of {{ stepTotal }}</template></span>
+        <span class="island-text" v-if="busy && toolLabel">Running <b>{{ toolLabel }}</b></span>
         <span class="island-text" v-else-if="busy">{{ idleBusyLabel }}</span>
         <span class="island-text" v-else-if="hasRun">Idle · last reply <b>{{ prettyElapsed }}</b></span>
         <span class="island-text" v-else>Idle · waiting for a prompt</span>
@@ -23,13 +23,10 @@
         <div class="island-expand">
           <div class="ie-title"><span>Live Run</span></div>
           <div class="ie-row"><span class="k">gateway</span><span class="v ie-conn" :class="{ off: !online }"><i></i>{{ online ? 'connected' : 'offline' }}</span></div>
-          <div class="ie-row"><span class="k">agent</span><span class="v">{{ agentName }}</span></div>
-          <div class="ie-row"><span class="k">model</span><span class="v">{{ modelName }}</span></div>
           <div class="ie-row"><span class="k">tool</span><span class="v">{{ toolDetail }}</span></div>
           <div class="ie-row"><span class="k">context</span><span class="v">{{ contextLabel }}</span></div>
           <div class="ie-row"><span class="k">cost</span><span class="v ie-cost">{{ costDetail }}</span></div>
           <div class="ie-row"><span class="k">elapsed</span><span class="v">{{ prettyElapsed }}</span></div>
-          <div class="ie-bar"><i :style="{ width: stepPct + '%' }"></i></div>
         </div>
       </div>
     </div>
@@ -38,8 +35,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { streamState } from '../data/stream'
-import { usage, context, llm, fmtMoney } from '../data/panels'
-import { plan } from '../data/store'
+import { usage, fmtMoney } from '../data/panels'
 import { runTiming, formatRate } from '../data/wire'
 
 /* The clock ticks on its own so the readout moves while the agent works, but it
@@ -127,30 +123,11 @@ const idleBusyLabel = computed(() => {
 const elapsedClock = computed(() => clockOf(elapsedMs.value))
 const prettyElapsed = computed(() => prettyOf(elapsedMs.value))
 
-const agentName = computed(() => llm.agents.find(a => a.current)?.name || context.agentName || 'agent')
-const modelName = computed(() => streamState.model || llm.model || 'model')
-
-const currentStep = computed(() => plan.steps.find(s => s.state === 'now') ?? null)
-const stepTotal = computed(() => plan.steps.length)
-const stepIndex = computed(() => {
-  const i = plan.steps.findIndex(s => s.state === 'now')
-  if (i >= 0) return i + 1
-  return Math.min(plan.steps.length, plan.steps.filter(s => s.state === 'done').length + 1) || 0
-})
-const stepPct = computed(() => {
-  if (!stepTotal.value) return 0
-  const done = plan.steps.filter(s => s.state === 'done').length
-  return Math.round((done / stepTotal.value) * 100)
-})
-/* What the run is doing, in priority order: a tool that is running right now,
-   then the current todo step, then the plain fact that tokens are streaming.
-   Reading only the todo list is why both the headline and the expanded `tool`
-   row said "Thinking…" and "idle" through every turn that had no plan. */
+/* What the run is doing right now: a tool in flight, or the plain fact that
+   thinking/answer tokens are streaming (task list steps are omitted). */
 const toolLabel = computed(() => {
   const call = liveTool.value
-  if (call && isRunning(call.status)) return call.name
-  const note = (currentStep.value?.note ?? '').split('·')[0].trim()
-  return note || currentStep.value?.task || ''
+  return call && isRunning(call.status) ? call.name : ''
 })
 const toolDetail = computed(() => {
   const call = liveTool.value
@@ -159,7 +136,6 @@ const toolDetail = computed(() => {
     const body = call.name + (arg ? ' · ' + arg : '')
     return isRunning(call.status) ? body : body + ' · ' + call.status
   }
-  if (currentStep.value) return toolLabel.value + ' · ' + currentStep.value.task
   if (busy.value) return liveBlockKind.value === 'thinking' ? 'thinking' : 'writing'
   return 'idle'
 })

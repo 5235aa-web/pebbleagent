@@ -7,6 +7,17 @@ which is what the in-app update sheet shows before installing. Add the section
 before running `npm run release`; the release stops if it is missing, because a
 feed with empty notes tells the user nothing.
 
+## 1.4.2
+
+- Redesigned the remaining right-dock panels (`LlmPane.vue`, `UsagePane.vue`, `ContextPane.vue`, and `NotesPane.vue`) in a unified minimalist open-paper style:
+  - **LLM**: Added a scrollable provider rail with edge fade masks and hover arrows, calibrated Temperature/Top P rulers, a gliding 5-stop Reasoning intensity control, streamlined OpenCode Go options (`Max Effort` and `Reasoning Mode`), and removed the agent selector.
+  - **Usage**: Added an editorial spend header with interactive time horizons, a token balance ribbon, collapsible call history, and accordion-style model rate rows with 3-column per-1M pricing (`cache miss`, `cache hit`, `output`).
+  - **Context**: Added a hover-synced 5-segment context allocation ledger, preloaded vs. turn-loaded skill indicators, a 6-row cap with expand/collapse for turn tool outputs, a dual session tool/memory ledger, and removed the `active agent` card.
+  - **Notes**: Simplified into an open-paper layout with click-to-insert quick notes, a margin-ruled user note editor, and a timeline personal notebook.
+- Added hover scroll arrows, fade masks, wheel/drag panning, and a full-width baseline to the Files snapshot ruler (`FilesPane.vue`), and stabilized right-dock width during tab switches (`app.css`).
+- Streamlined the top live island (`IslandWrap.vue`) by removing task-list step progression from the capsule and removing `agent`, `model`, and the progress bar from the `Live Run` popover.
+- Tuned chat transcript font sizes (`app.css`) for clearer reading (`14px` body across user bubbles and agent replies).
+
 ## 1.4.1
 
 - Redesigned the right-dock Files panel (`FilesPane.vue`) with a minimalist open-paper layout, an interactive snapshot timeline ruler with hover preview and path dimming, `By turn` (`Turn #x`) / `By file` modes with inline filtering, flush horizontal-scrolling diffs, chat turn jump highlighting, a sticky Scope whitelist bar, and floating `data-ftip` tooltips (`FloatingTooltip.vue`).

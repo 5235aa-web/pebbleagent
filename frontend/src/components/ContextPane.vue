@@ -1,84 +1,128 @@
 <template>
-        <div class="dr-pane" data-pane="context">
-          <div class="ctx-bar">
-            <i v-for="(g, i) in segments" :key="i" :class="g.cls" :style="{ width: g.pct + '%' }"></i>
-          </div>
-          <div class="ctx-legend">
-            <div class="ctx-lr" v-for="(g, i) in segments" :key="i"><i :style="{ background: g.color }"></i><span class="k">{{ g.label }}</span><span class="v">{{ g.value }}</span></div>
-          </div>
-
-          <div class="section-h">active agent</div>
-          <div class="snap">
-            <span class="snap-ico" style="color:var(--accent)">
-              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/></svg>
-            </span>
-            <div class="snap-main">
-              <div class="snap-title">{{ agentName }}</div>
-              <div class="snap-sub">{{ agentSub }}</div>
-            </div>
-          </div>
-
-          <div class="section-h">skills loaded</div>
-          <div>
-            <span class="skill-chip" :class="{ pre: !isTurnLoaded(k) }" v-for="k in skills" :key="k">{{ k }}</span>
-          </div>
-          <div class="section-sub" v-if="!hasUserSkills">no user skills · ask the agent to add one to ~/.pebble/skills</div>
-
-          <div class="section-h">tool · tokens this turn</div>
-          <div class="change-row" v-for="(t, i) in visibleTools" :key="i">
-            <span class="ch-ico" :class="t.ico">{{ t.mark }}</span>
-            <span class="ch-path">{{ t.text }}</span>
-            <span class="ch-num">{{ t.time }}</span>
-          </div>
-          <button v-if="hiddenToolCount" class="ch-more" @click="toolsExpanded = !toolsExpanded">
-            {{ toolsExpanded ? 'collapse' : `+${hiddenToolCount} more` }}
-          </button>
-
-          <div class="section-h">tool calls</div>
-          <div class="snap ctx-tool-total">
-            <span class="snap-ico" style="color:var(--accent)">
-              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
-            </span>
-            <div class="snap-main">
-              <div class="snap-title">session tool calls</div>
-              <div class="snap-sub">{{ toolCallsSub }}</div>
-            </div>
-            <span class="ctx-total-num">{{ totalToolCalls.toLocaleString() }}</span>
-          </div>
-
-          <div class="section-h">memory</div>
-          <div class="snap" style="cursor:default">
-            <span class="snap-ico">
-              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-            </span>
-            <div class="snap-main">
-              <div class="snap-title">{{ context.ledgerTotal }} ledger entries</div>
-              <div class="snap-sub">{{ ledgerSub }}</div>
-            </div>
-          </div>
+  <div class="dr-pane context-pane" data-pane="context">
+    <!-- 1. Masthead — Context Window Occupancy & Allocation Ledger -->
+    <header class="cx-mast">
+      <div class="cx-eyebrow-row">
+        <div class="cx-eyebrow">
+          <span class="cx-dot" :class="dotTone"></span>
+          <span>context window</span>
         </div>
+        <span class="cx-cap">{{ hasWindow ? `${fmtTokens(usedDisplay)} / ${fmtTokens(windowSize)}` : 'unreported' }}</span>
+      </div>
+
+      <div class="cx-hero-row">
+        <div class="cx-hero-main">
+          <span class="cx-hero-num">{{ hasWindow ? occupiedPct + '%' : '—' }}</span>
+          <span class="cx-hero-unit">{{ hasWindow ? 'occupied' : 'waiting' }}</span>
+        </div>
+      </div>
+
+      <div class="cx-ribbon" :data-hover="hoverSegment || undefined">
+        <div
+          v-for="(g, i) in segments"
+          :key="i"
+          class="cx-seg"
+          :class="g.cls"
+          :style="{ width: g.pct + '%' }"
+        ></div>
+      </div>
+
+      <div class="cx-alloc">
+        <div
+          v-for="(g, i) in segments"
+          :key="i"
+          class="cx-arow"
+          @mouseenter="hoverSegment = g.cls"
+          @mouseleave="hoverSegment = null"
+        >
+          <span class="cx-swatch" :style="{ background: g.color }"></span>
+          <span class="cx-ak">{{ g.label }}</span>
+          <span class="cx-av">{{ g.raw }}</span>
+          <span class="cx-apct">{{ g.pctLabel }}</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- 2. Workspace Body -->
+    <div class="cx-body">
+      <!-- Skills Loaded -->
+      <section>
+        <div class="cx-sec-h">
+          <span class="cx-sec-title">skills loaded</span>
+          <span class="cx-sec-meta">{{ skillsMeta }}</span>
+        </div>
+        <div v-if="skills.length" class="cx-skills">
+          <span
+            v-for="k in skills"
+            :key="k"
+            class="cx-skill"
+            :class="{ turn: isTurnLoaded(k) }"
+            :data-ftip="isTurnLoaded(k) ? 'Loaded this turn via load_skill' : 'Preloaded in agent prompt'"
+          >
+            <i></i><span>{{ k }}</span>
+          </span>
+        </div>
+        <div v-else class="cx-empty">no skills loaded</div>
+        <div v-if="!hasUserSkills" class="cx-subnote">no user skills · ~/.pebble/skills</div>
+      </section>
+
+      <!-- Tool · Tokens This Turn (max 6 visible, expandable) -->
+      <section>
+        <div class="cx-sec-h">
+          <span class="cx-sec-title">tool · tokens this turn</span>
+          <span class="cx-sec-meta">{{ turnToolTokens ? fmtTokens(turnToolTokens) : '—' }}</span>
+        </div>
+        <template v-if="visibleTools.length">
+          <div class="cx-tool-list">
+            <div v-for="(t, i) in visibleTools" :key="i" class="cx-trow">
+              <div v-if="t.barPct > 0" class="cx-tbar" :style="{ width: t.barPct + '%' }"></div>
+              <span class="cx-tmark">→</span>
+              <span class="cx-tname">{{ t.text }}</span>
+              <span v-if="t.calls > 1" class="cx-tcnt">×{{ t.calls }}</span>
+              <span v-if="t.time" class="cx-ttok">{{ t.time }}</span>
+            </div>
+          </div>
+          <button
+            v-if="hiddenToolCount > 0"
+            type="button"
+            class="cx-more-btn"
+            @click="toolsExpanded = !toolsExpanded"
+          >
+            {{ toolsExpanded ? 'collapse ▴' : `+${hiddenToolCount} more ▾` }}
+          </button>
+        </template>
+        <div v-else class="cx-empty">no tool outputs this turn</div>
+      </section>
+
+      <!-- Session Totals (Tool Calls & Memory) -->
+      <section class="cx-pair">
+        <div class="cx-pcell">
+          <span class="cx-pk">tool calls</span>
+          <div class="cx-pv">{{ totalToolCalls.toLocaleString() }}</div>
+          <span class="cx-psub">{{ toolCallsSub }}</span>
+        </div>
+        <div class="cx-pcell">
+          <span class="cx-pk">memory</span>
+          <div class="cx-pv">{{ context.ledgerTotal }}<small>entries</small></div>
+          <span class="cx-psub">{{ ledgerSub }}</span>
+        </div>
+      </section>
+    </div>
+  </div>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { context, ledger, llm, usage, fmtTokens } from '../data/panels'
+import { context, ledger, usage, fmtTokens } from '../data/panels'
 import { catalog, sessionState } from '../data/store'
 import { streamState } from '../data/stream'
 import { turnSkills } from '../data/wire'
 
-/* The prototype filled this panel with literals: four fixed context segments, a
-   fixed agent line, six fixed skill names and three invented tool rows. Everything
-   below is derived from state that actually exists. */
+const MAX_TOOL_ROWS = 6
+const hoverSegment = ref<string | null>(null)
+const toolsExpanded = ref(false)
 
-/* Window occupancy uses the old shell's model: the latest request's input plus
-   output against the model's context limit. The gateway reports both in every
-   `message.usage`, so this is measured, not guessed. */
-/* Window occupancy: the latest call's prompt plus its own output, not the session
-   totals — those run to hundreds of millions on a long conversation. */
 const usedTokens = computed(() => (usage.contextTokens || 0) + (usage.contextOut || 0))
-/* The window size is only sent with a usage payload. When it is missing, derive
-   it from the reported percentage — the same fallback the island uses — and only
-   then fall back to the old shell's nominal million. */
 const windowSize = computed(() => {
   if (usage.contextLimit) return usage.contextLimit
   if (usage.contextPct > 0 && usage.contextTokens > 0) {
@@ -87,51 +131,34 @@ const windowSize = computed(() => {
   return 1_000_000
 })
 
-/* The gateway estimates four parts locally on every call: the agent prompt, the
-   preloaded skill block, the tool schemas and the conversation itself. The pane
-   scales all four against the provider's measured prompt_tokens, so their sum
-   equals what was actually billed. */
+const hasWindow = computed(() => Boolean(usage.contextLimit || usedTokens.value > 0))
+const usedDisplay = computed(() => Math.min(usedTokens.value, windowSize.value))
+
 const split = computed(() => {
   const limit = windowSize.value
   if (!limit) return null
   const used = Math.min(usedTokens.value, limit)
-  /* The breakdown covers the input side only; the completion is part of what
-     occupies the window, so it stays inside the conversation share. */
   const prompt = Math.min(usage.contextTokens || used, used)
 
   let base = usage.contextBase
   let skills = usage.contextSkills
   let tool = usage.contextTools
   const conv = usage.contextConv
-  /* An older gateway reports no breakdown. Show the request as conversation
-     rather than inventing a split. */
   if (!base && !skills && !tool && !conv) {
     return { base: 0, skills: 0, conv: used, tool: 0, free: Math.max(0, limit - used), limit }
   }
-  /* All four parts are local tokenizer estimates while `prompt` is the
-     provider's measured count. Scaling them by one factor keeps their sum equal
-     to that measurement, so the difference between tokenizers is shared instead
-     of being charged to the conversation alone. The ratio stays near 1 in
-     practice; a wild one means the estimate missed something (an attachment, an
-     image) and subtraction is the safer answer. */
   const localTotal = base + skills + tool + conv
-  /* `conv` is only present when the gateway sends a message estimate. Without
-     it the four-part split would scale the three prompt parts up to cover a
-     conversation that is not in their sum, so the old subtraction stays. */
   if (conv > 0 && localTotal > 0 && prompt > 0) {
     const scale = prompt / localTotal
     if (scale >= 0.2 && scale <= 3) {
       base = Math.round(base * scale)
       skills = Math.round(skills * scale)
       tool = Math.round(tool * scale)
-      /* The completion is not part of the prompt estimate, so it is added back
-         to the conversation share rather than scaled with it. */
       const convInput = Math.round(conv * scale)
       const convTotal = Math.max(0, Math.min(convInput + Math.max(0, used - prompt), used - base - skills - tool))
       return { base, skills, conv: convTotal, tool, free: Math.max(0, limit - used), limit }
     }
   }
-  /* Fallback: no message estimate, or a ratio too far off to trust. */
   const known = base + skills + tool
   if (known > prompt && known > 0) {
     const scale = prompt / known
@@ -143,36 +170,34 @@ const split = computed(() => {
   return { base, skills, conv: convFallback, tool, free: Math.max(0, limit - used), limit }
 })
 
+const occupiedPct = computed(() => {
+  if (!hasWindow.value || !windowSize.value) return 0
+  return Math.min(100, Math.round((usedDisplay.value / windowSize.value) * 100))
+})
+
+const dotTone = computed(() => {
+  if (!hasWindow.value) return 'idle'
+  if (occupiedPct.value >= 85) return 'err'
+  if (occupiedPct.value >= 70) return 'warn'
+  return ''
+})
+
 const segments = computed(() => {
   const s = split.value
   if (!s) {
-    return [{ cls: 'seg-free', pct: 100, color: 'var(--surface-3)', label: 'no window reported', value: '—' }]
+    return [{ cls: 'seg-free', pct: 100, color: 'var(--surface-3)', label: 'no window reported', raw: '—', pctLabel: '' }]
   }
   const pct = (n: number) => (n > 0 ? Math.max(1, Math.round((n / s.limit) * 100)) : 0)
   return [
-    { cls: 'seg-sys', pct: pct(s.base), color: 'var(--teal)', label: 'system prompt', value: `${s.base.toLocaleString()} · ${pct(s.base)}%` },
-    { cls: 'seg-skill', pct: pct(s.skills), color: 'var(--ok)', label: 'preloaded skills', value: `${s.skills.toLocaleString()} · ${pct(s.skills)}%` },
-    { cls: 'seg-hist', pct: pct(s.conv), color: 'var(--gold)', label: 'conversation', value: `${s.conv.toLocaleString()} · ${pct(s.conv)}%` },
-    { cls: 'seg-tool', pct: pct(s.tool), color: 'var(--accent)', label: 'tool schemas', value: `${s.tool.toLocaleString()} · ${pct(s.tool)}%` },
-    { cls: 'seg-free', pct: pct(s.free), color: 'var(--surface-3)', label: 'free', value: `${s.free.toLocaleString()} · ${pct(s.free)}%` }
+    { cls: 'seg-sys', pct: pct(s.base), color: 'var(--teal)', label: 'system prompt', raw: s.base.toLocaleString(), pctLabel: `${pct(s.base)}%` },
+    { cls: 'seg-skill', pct: pct(s.skills), color: 'var(--ok)', label: 'preloaded skills', raw: s.skills.toLocaleString(), pctLabel: `${pct(s.skills)}%` },
+    { cls: 'seg-hist', pct: pct(s.conv), color: 'var(--gold)', label: 'conversation', raw: s.conv.toLocaleString(), pctLabel: `${pct(s.conv)}%` },
+    { cls: 'seg-tool', pct: pct(s.tool), color: 'var(--accent)', label: 'tool schemas', raw: s.tool.toLocaleString(), pctLabel: `${pct(s.tool)}%` },
+    { cls: 'seg-free', pct: pct(s.free), color: 'var(--surface-3)', label: 'free', raw: s.free.toLocaleString(), pctLabel: `${pct(s.free)}%` }
   ]
 })
 
-const agentName = computed(() => llm.agents.find(a => a.current)?.name || context.agentName || 'agent')
-
-const toolCount = computed(() => catalog.toolGroups.reduce((n, g) => n + g.items.length, 0))
-const skillCount = computed(() => catalog.skillGroups.reduce((n, g) => n + g.items.length, 0))
-const agentSub = computed(() => {
-  const model = streamState.model || llm.model || context.agentSub
-  return `${model} · ${toolCount.value} tools · ${skillCount.value} skills`
-})
-
-/* Skills come from the catalogue the gateway returned in `session.info`; before
-   that lands there is nothing honest to show, so the row stays empty rather than
-   listing the prototype's names. */
-/* Loaded means this turn: the agent's preload list plus whatever it pulled in
-   with `load_skill` since the turn started. The second half resets next turn,
-   and the on-disk catalogue is a different list (the tools sheet browses it). */
+/* Skills Loaded */
 const preloadedSkills = computed(() => catalog.agentSkills)
 const turnLoaded = computed(() => turnSkills.names)
 const skills = computed(() => {
@@ -180,53 +205,50 @@ const skills = computed(() => {
   return [...merged].sort((a, b) => a.localeCompare(b))
 })
 const isTurnLoaded = (name: string) => turnLoaded.value.includes(name)
-
-/* `skills loaded` answers what this conversation pulled in, not what is
-   installed, so a skill sitting in the user folder but never loaded is absent
-   here. The hint under it answers the other question. The gateway omits an empty
-   group, so no `User` entry means that folder is empty. */
 const hasUserSkills = computed(() => catalog.skillGroups.some(g => g.name === 'User'))
 
-/* Tool rows for the current turn are read off the transcript: the newest agent
-   row carries its tool blocks in order. Before any block exists the list stays
-   empty — the prototype's three sample rows are gone. */
-const toolsExpanded = ref(false)
+const skillsMeta = computed(() => {
+  if (!skills.value.length) return '0'
+  const turnCount = skills.value.filter(k => isTurnLoaded(k)).length
+  const preCount = skills.value.length - turnCount
+  const parts: string[] = []
+  if (preCount) parts.push(`${preCount} preloaded`)
+  if (turnCount) parts.push(`${turnCount} turn`)
+  return parts.join(' · ')
+})
 
-/* The gateway reports what each tool's output cost this turn, which is the part
-   worth seeing in a coding session: the file read that filled the window, not
-   just the fact that a tool ran. Rows arrive largest first. */
+/* Tool · Tokens This Turn (max 6 visible by default, expandable) */
 const toolRows = computed(() => {
   if (usage.toolResults.length) {
+    const maxTok = Math.max(1, ...usage.toolResults.map(r => r.tokens || 0))
     return usage.toolResults.map(r => ({
-      ico: 'mod',
-      mark: '→',
-      text: r.calls > 1 ? `${r.name} ×${r.calls}` : r.name,
-      time: fmtTokens(r.tokens)
+      text: r.name,
+      calls: r.calls || 1,
+      tokens: r.tokens || 0,
+      time: fmtTokens(r.tokens),
+      barPct: r.tokens > 0 ? Math.max(4, Math.round((r.tokens / maxTok) * 100)) : 0
     }))
   }
-  /* Older gateway: names only, read off the transcript's tool blocks. */
   for (let i = streamState.items.length - 1; i >= 0; i--) {
     const item = streamState.items[i]
     if (!item.blocks) continue
     return item.blocks
       .filter(b => b.kind === 'tool')
-      .slice(-6)
       .map(b => ({
-        ico: 'mod',
-        mark: '→',
         text: String((b as { call?: { name?: string } }).call?.name ?? 'tool'),
-        time: ''
+        calls: 1,
+        tokens: 0,
+        time: '',
+        barPct: 0
       }))
   }
   return []
 })
 
-/* Detail, not the main readout: five rows stay visible and the rest fold away so
-   a long turn cannot push the sections below off screen. */
-const visibleTools = computed(() => (toolsExpanded.value ? toolRows.value : toolRows.value.slice(0, 5)))
-const hiddenToolCount = computed(() => Math.max(0, toolRows.value.length - 5))
+const visibleTools = computed(() => (toolsExpanded.value ? toolRows.value : toolRows.value.slice(0, MAX_TOOL_ROWS)))
+const hiddenToolCount = computed(() => Math.max(0, toolRows.value.length - MAX_TOOL_ROWS))
+const turnToolTokens = computed(() => toolRows.value.reduce((sum, r) => sum + r.tokens, 0))
 
-/* A new turn starts folded again. */
 watch(toolRows, () => { toolsExpanded.value = false })
 
 const totalToolCalls = computed(() => sessionState.toolCalls)
@@ -252,57 +274,387 @@ const ledgerSub = computed(() => {
 </script>
 
 <style scoped>
-.section-h {
-  font-size: 12px;
-}
-.section-sub {
-  font-size: 12px;
-}
-
-.ctx-lr {
-  font-size: 12px;
-}
-.ctx-lr .v {
-  font-size: 12px;
+/* Full-bleed open-paper layout inside .dr-content (12px padding) */
+.context-pane.on {
+  display: flex;
+  flex-direction: column;
+  margin: -12px;
+  min-height: calc(100% + 24px);
 }
 
-.snap {
-  padding: 8px 10px;
-}
-.snap-ico {
-  width: 22px;
-  height: 22px;
-}
-.snap-ico svg {
-  width: 13px;
-  height: 13px;
-}
-.snap-title {
-  font-size: 12.5px;
-}
-.snap-sub {
-  font-size: 11px;
-  margin-top: 2px;
+/* ============================================================
+   1. MASTHEAD — Context Occupancy & Allocation Ledger
+   ============================================================ */
+.cx-mast {
+  padding: 15px 18px 14px;
+  border-bottom: 1px solid var(--line);
 }
 
-.skill-chip {
-  padding: 3px 9px;
-  font-size: 11.5px;
+.cx-eyebrow-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 9px;
 }
 
-.change-row {
-  padding: 7px 2px;
-  font-size: 12px;
-}
-.ch-num {
-  font-size: 11px;
-}
-.ch-more {
-  font-size: 11.5px;
+.cx-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  color: var(--muted);
 }
 
-.ctx-total-num {
-  font-size: 13px;
+.cx-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+.cx-dot.warn { background: var(--warn); }
+.cx-dot.err { background: var(--err); }
+.cx-dot.idle { background: var(--faint); }
+
+.cx-cap {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.cx-hero-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.cx-hero-main {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  line-height: 1;
+}
+
+.cx-hero-num {
+  font-family: var(--font-serif);
+  font-size: 30px;
+  font-weight: 500;
+  letter-spacing: -.02em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.cx-hero-unit {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+
+/* Segmented Context Ribbon */
+.cx-ribbon {
+  height: 5.5px;
+  border-radius: 99px;
+  background: var(--surface-3);
+  display: flex;
+  overflow: hidden;
+  gap: 2px;
+  margin-bottom: 11px;
+}
+
+.cx-seg {
+  height: 100%;
+  border-radius: 99px;
+  transition: width .45s var(--ease), opacity .18s var(--ease);
+}
+.cx-seg.seg-sys { background: var(--teal); }
+.cx-seg.seg-skill { background: var(--ok); }
+.cx-seg.seg-hist { background: var(--gold); }
+.cx-seg.seg-tool { background: var(--accent); }
+.cx-seg.seg-free { background: var(--surface-3); }
+
+.cx-ribbon[data-hover] .cx-seg { opacity: .24; }
+.cx-ribbon[data-hover="seg-sys"] .cx-seg.seg-sys,
+.cx-ribbon[data-hover="seg-skill"] .cx-seg.seg-skill,
+.cx-ribbon[data-hover="seg-hist"] .cx-seg.seg-hist,
+.cx-ribbon[data-hover="seg-tool"] .cx-seg.seg-tool,
+.cx-ribbon[data-hover="seg-free"] .cx-seg.seg-free {
+  opacity: 1;
+}
+
+/* Open-Paper Allocation Ledger */
+.cx-alloc {
+  display: flex;
+  flex-direction: column;
+}
+
+.cx-arow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 2px;
+  border-bottom: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  cursor: default;
+  transition: background .14s var(--ease);
+}
+.cx-arow:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+.cx-arow:hover { background: var(--surface-2); }
+
+.cx-swatch {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  flex: none;
+}
+
+.cx-ak {
+  flex: 1;
+  color: var(--ink-2);
+}
+
+.cx-av {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.cx-apct {
+  width: 32px;
+  text-align: right;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================
+   2. WORKSPACE BODY
+   ============================================================ */
+.cx-body {
+  padding: 15px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  flex: 1 0 auto;
+}
+
+.cx-sec-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.cx-sec-title {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.cx-sec-meta {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================
+   3. SKILLS LOADED
+   ============================================================ */
+.cx-skills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cx-skill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
   padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+  background: var(--surface-2);
+  transition: border-color .15s var(--ease), color .15s var(--ease);
+}
+
+.cx-skill i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.cx-skill.turn {
+  background: var(--ok-soft);
+  border-color: color-mix(in srgb, var(--ok) 30%, transparent);
+  color: var(--ink);
+}
+.cx-skill.turn i {
+  background: var(--ok);
+}
+
+.cx-subnote {
+  margin-top: 7px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+  font-style: italic;
+}
+
+/* ============================================================
+   4. TOOL · TOKENS THIS TURN
+   ============================================================ */
+.cx-tool-list {
+  border-top: 1px solid var(--line);
+}
+
+.cx-trow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7.5px 2px;
+  border-bottom: 1px solid var(--line);
+  font-family: var(--font-mono);
+  transition: background .14s var(--ease);
+}
+.cx-trow:hover { background: var(--surface-2); }
+
+.cx-tbar {
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  height: 1.5px;
+  background: var(--accent);
+  opacity: .55;
+  transition: width .35s var(--ease), opacity .15s var(--ease);
+}
+.cx-trow:hover .cx-tbar { opacity: 1; }
+
+.cx-tmark {
+  color: var(--accent);
+  font-size: 11px;
+  flex: none;
+}
+
+.cx-tname {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cx-tcnt {
+  font-size: 9.5px;
+  color: var(--muted);
+  background: var(--surface-2);
+  padding: 1px 5px;
+  border-radius: 4px;
+  flex: none;
+}
+
+.cx-ttok {
+  font-size: 10.5px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.cx-more-btn {
+  margin-top: 4px;
+  width: 100%;
+  padding: 5px 0;
+  background: none;
+  border: 0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+  text-align: center;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: color .15s var(--ease), background .15s var(--ease);
+}
+.cx-more-btn:hover {
+  color: var(--ink);
+  background: var(--surface-2);
+}
+
+.cx-empty {
+  padding: 6px 0;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  font-style: italic;
+}
+
+/* ============================================================
+   5. SESSION STATS — Open-Paper Dual Ledger
+   ============================================================ */
+.cx-pair {
+  margin-top: auto;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.cx-pcell {
+  padding: 11px 12px 11px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.cx-pcell + .cx-pcell {
+  padding-left: 14px;
+  padding-right: 0;
+  border-left: 1px solid var(--line);
+}
+
+.cx-pk {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  color: var(--muted);
+}
+
+.cx-pv {
+  font-family: var(--font-serif);
+  font-size: 21px;
+  font-weight: 500;
+  line-height: 1.1;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.cx-pv small {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--muted);
+  margin-left: 3px;
+}
+
+.cx-psub {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--muted);
+  line-height: 1.35;
 }
 </style>
