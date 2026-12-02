@@ -56,6 +56,12 @@ export default defineConfig({
     }),
     injectGatewayToken()
   ],
-  server: { port: 5180, strictPort: true },
+  server: {
+    port: 5180,
+    strictPort: true,
+    watch: {
+      ignored: ['**/src-tauri/**']
+    }
+  },
   build: { target: 'chrome110', cssMinify: false }
 })

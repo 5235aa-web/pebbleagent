@@ -38,7 +38,7 @@ def main() -> int:
 
     expected_internal = {
         "read_file", "grep", "glob",
-        "web_search", "fetch_url",
+        "browser", "fetch_url",
     }
     expected_mcp = {
         "mcp__github__get_file_contents",
@@ -63,7 +63,7 @@ def main() -> int:
 
     fake_tools = [
         {"type": "function", "function": {"name": "read_file"}},
-        {"type": "function", "function": {"name": "web_search"}},
+        {"type": "function", "function": {"name": "browser"}},
         {"type": "function", "function": {"name": "mcp__blender__look"}},
         {"type": "function", "function": {"name": "execute_code"}},
         {"type": "function", "function": {"name": "write_file"}},
@@ -111,7 +111,7 @@ def main() -> int:
             names = sorted(t["function"]["name"] for t in filtered)
             check(
                 "filtered == allowlist intersection",
-                names == ["grep", "read_file", "web_search"],
+                names == ["browser", "grep", "read_file"],
                 f"got {names}",
             )
 
@@ -146,11 +146,11 @@ def main() -> int:
         clear_agent_cache()
 
     check(
-        "code_agent + web_search -> allowed (empty allowlist, no filtering)",
-        check_agent_tool_policy("code_agent", "web_search") is None,
+        "code_agent + browser -> allowed (empty allowlist, no filtering)",
+        check_agent_tool_policy("code_agent", "browser") is None,
     )
-    check("empty agent -> allowed", check_agent_tool_policy("", "web_search") is None)
-    check("unknown agent -> allowed", check_agent_tool_policy("nonexistent_agent", "web_search") is None)
+    check("empty agent -> allowed", check_agent_tool_policy("", "browser") is None)
+    check("unknown agent -> allowed", check_agent_tool_policy("nonexistent_agent", "browser") is None)
 
     print(f"\nRESULT: {passed} passed, {failed} failed")
     return 1 if failed else 0

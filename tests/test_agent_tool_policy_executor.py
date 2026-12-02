@@ -79,7 +79,7 @@ def main() -> int:
                 "    - read_file\n"
                 "    - grep\n"
                 "    - glob\n"
-                "    - web_search\n"
+                "    - browser\n"
                 "    - fetch_url\n",
                 encoding="utf-8",
             )
@@ -90,8 +90,8 @@ def main() -> int:
         agent_loader.AGENTS_DIR = orig_agents_dir
         clear_agent_cache()
 
-    # 5. code_agent: web_search must NOT be policy-denied (empty allowlist = no filtering)
-    check("code_agent web_search not policy-denied", check_agent_tool_policy("code_agent", "web_search") is None)
+    # 5. code_agent: browser must NOT be policy-denied (empty allowlist = no filtering)
+    check("code_agent browser not policy-denied", check_agent_tool_policy("code_agent", "browser") is None)
 
     print(f"\nRESULT: {passed} passed, {failed} failed")
     return 1 if failed else 0

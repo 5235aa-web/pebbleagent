@@ -376,8 +376,32 @@ TOOL_PERMISSION_MAPPING: Dict[str, Tuple[str, Callable[[Dict[str, Any]], str], b
     "git_log": ("FILE_READ", lambda a: a.get("repo_path", "."), True),
     "git_diff": ("FILE_READ", lambda a: a.get("repo_path", "."), True),
     
-    # ==================== 网络 ====================
-    "web_search": ("NETWORK_FETCH", lambda a: a.get("query", ""), False),
+    # ==================== 网络与内置浏览器 ====================
+    "browser": (
+        "NETWORK_FETCH",
+        lambda a: (
+            lambda act, p: (
+                f"{act}:{t}"
+                if (t := str(
+                    p.get("url")
+                    or p.get("query")
+                    or p.get("key")
+                    or p.get("selector")
+                    or p.get("text")
+                    or p.get("direction")
+                    or p.get("tab_id")
+                    or (p.get("ref") if p.get("ref") is not None else "")
+                    or (f"{p.get('x')},{p.get('y')}" if p.get("x") is not None else "")
+                    or ""
+                ))
+                else act
+            )
+        )(
+            str(a.get("action") or "").strip().lower(),
+            a.get("params") if isinstance(a.get("params"), dict) else a,
+        ),
+        False,
+    ),
     "browser_download": ("NETWORK_FETCH", lambda a: a.get("url", ""), False),
     "fetch_url": ("NETWORK_FETCH", lambda a: a.get("url", ""), False),
     

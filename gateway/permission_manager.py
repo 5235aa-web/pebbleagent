@@ -97,8 +97,14 @@ class PermissionManager:
         "grep", "glob",
         "git_status", "git_log", "git_diff",
         "list_skills", "load_skill", "todo_read",
-        "web_search", "fetch_url", "browser_navigate",
+        "fetch_url",
         "lsp",
+    }
+
+    # 统一 `browser` 工具在 readonly 模式下仅放行只读 action
+    READONLY_BROWSER_ACTIONS = {
+        "help", "search", "navigate", "snapshot",
+        "screenshot", "scroll", "wait", "back", "tabs",
     }
 
     # 需要拦截敏感目标的读类工具（参数里带具体文件或目录路径）
@@ -299,6 +305,14 @@ class PermissionManager:
         is_sensitive, why = PathBoundaryChecker.check_sensitive_read(content)
         return why if is_sensitive else None
 
+    def _is_readonly_allowed(self, tool_name: str, content: Optional[str]) -> bool:
+        if tool_name in self.READONLY_TOOLS:
+            return True
+        if tool_name == "browser":
+            action = (content or "").split(":", 1)[0].strip().lower()
+            return action in self.READONLY_BROWSER_ACTIONS
+        return False
+
     async def check_permission(
         self,
         tool_name: str,
@@ -324,7 +338,7 @@ class PermissionManager:
                 return False, f"denied by rule: {rule.tool}"
 
         if mode == PermissionMode.READONLY:
-            if tool_name not in self.READONLY_TOOLS:
+            if not self._is_readonly_allowed(tool_name, content):
                 return False, f"readonly mode rejects {tool_name}"
             sensitive_reason = self._sensitive_read_reason(tool_name, content)
             if sensitive_reason:
@@ -405,7 +419,7 @@ class PermissionManager:
                 return False, f"denied by rule: {rule.tool}"
 
         if mode == PermissionMode.READONLY:
-            if tool_name not in self.READONLY_TOOLS:
+            if not self._is_readonly_allowed(tool_name, content):
                 return False, f"readonly mode rejects {tool_name}"
             sensitive_reason = self._sensitive_read_reason(tool_name, content)
             if sensitive_reason:
@@ -460,10 +474,9 @@ class PermissionManager:
             "move_file": PermissionType.FILE_WRITE,
             "execute_code": PermissionType.EXEC_COMMAND,
             "powershell": PermissionType.EXEC_COMMAND,
-            "browser_navigate": PermissionType.NETWORK_FETCH,
+            "browser": PermissionType.NETWORK_FETCH,
             "browser_download": PermissionType.NETWORK_FETCH,
             "fetch_url": PermissionType.NETWORK_FETCH,
-            "web_search": PermissionType.NETWORK_FETCH,
         }
         return mapping.get(tool_name, PermissionType.UNKNOWN_TOOL)
 

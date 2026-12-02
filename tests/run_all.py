@@ -4,7 +4,9 @@
 
 Usage: python tests/run_all.py
 """
+import atexit
 import os
+import shutil
 import subprocess
 import sys
 
@@ -16,6 +18,16 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+# Force test isolation and install PEP 578 ~/.pebble guard before launching tests.
+os.environ["PEBBLE_TESTING"] = "1"
+from agent_core.runtime_paths import ensure_test_data_home  # noqa: E402
+
+DATA_ROOT = ensure_test_data_home()
+if DATA_ROOT is not None:
+    atexit.register(shutil.rmtree, str(DATA_ROOT), ignore_errors=True)
 
 
 def main() -> int:

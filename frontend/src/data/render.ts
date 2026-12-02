@@ -19,7 +19,7 @@ const ICONS: Record<string, string> = {
 export function toolIcon(name: string): string {
   const n = name.toLowerCase()
   const path =
-    /^(grep|glob|search|find|web_search)/.test(n) ? ICONS.search
+    /^(grep|glob|search|find|browser$)/.test(n) ? ICONS.search
     : /(edit|write|create|move|delete|patch|apply)/.test(n) ? ICONS.edit
     : /(read|cat|list|open|note|inspect)/.test(n) ? ICONS.read
     : /(shell|bash|exec|command|run)/.test(n) ? ICONS.shell

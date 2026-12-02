@@ -19,6 +19,9 @@
       <!-- ---------- PROJECT TERMINAL — native PTY drawer ---------- -->
       <ProjectTerminal />
 
+      <!-- ---------- EMBEDDED BROWSER — native WebView2 drawer ---------- -->
+      <EmbeddedBrowser />
+
       <!-- composer -->
       <ComposerWrap />
 
@@ -34,5 +37,6 @@ import StreamTimeline from './StreamTimeline.vue'
 import PlanCard from './PlanCard.vue'
 import TerminalDrawer from './TerminalDrawer.vue'
 import ProjectTerminal from './ProjectTerminal.vue'
+import EmbeddedBrowser from './EmbeddedBrowser.vue'
 import ComposerWrap from './ComposerWrap.vue'
 </script>

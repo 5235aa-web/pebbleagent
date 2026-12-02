@@ -8,7 +8,7 @@ Query State Machine - 查询状态机（事件与上下文类型）
 
 from dataclasses import dataclass, field
 from typing import (
-    Dict, Any, Optional, Callable, Awaitable
+    Dict, Any, List, Optional, Callable, Awaitable
 )
 import time
 import asyncio
@@ -81,3 +81,5 @@ class ToolExecutionContext:
     snapshot_message_id: Optional[int] = None
     snapshot_tool_call_id: Optional[str] = None
     current_tool_id: Optional[str] = None
+    # 工具产出的多模态图片附件（如 browser_screenshot），由 ToolCycle 注入本轮上下文
+    pending_images: List[Dict[str, Any]] = field(default_factory=list)

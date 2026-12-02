@@ -67,7 +67,7 @@ def main() -> int:
             pass
 
     # ---- file.read_text (outside project) ----
-    outside = os.path.join(os.path.expanduser("~"), ".pebble_rpc_smoke_outside.txt")
+    outside = os.path.join(TMP, "_rpc_smoke_outside.txt")
     r = sv.handle_request("file.read_text", {"path": outside}, "4")
     res = (r.get("result") or {}) if isinstance(r, dict) else {}
     check("file.read_text rejects outside path", res.get("ok") is False, f"got {res}")

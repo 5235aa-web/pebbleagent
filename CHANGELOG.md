@@ -7,6 +7,13 @@ which is what the in-app update sheet shows before installing. Add the section
 before running `npm run release`; the release stops if it is missing, because a
 feed with empty notes tells the user nothing.
 
+## 1.4.4
+
+- Added a built-in multi-tab desktop browser powered by Tauri WebView2 (`browser.rs`, `EmbeddedBrowser.vue`, `browser_bridge.py`) with shared `~/.pebble/browser_profile` session cookies, background agent control, and a resizable/maximizable header drawer (`#embeddedBrowserBtn`) for manual CAPTCHA or login handoff.
+- Replaced `web_search` with a single unified `browser(action, params)` tool (`help`, `search`, `navigate`, `snapshot`, `screenshot`, `click`, `hover`, `press_key`, `select`, `type`, `scroll`, `wait`, `back`, `tabs`, `new_tab`, `switch_tab`, `close_tab`) backed by WebView2 `CapturePreview` multimodal screenshots and CDP trusted input (`CallDevToolsProtocolMethod`), defaulting search to Google (stopping for manual CAPTCHA resolution or falling back to Bing US on load errors) while keeping schema tokens compact and prefix KV-cache stable; `fetch_url` and `browser_download` remain preserved.
+- Added strict `.pebble` test isolation (`agent_core/runtime_paths.py`, `tests/__init__.py`, `tests/test_pebble_isolation.py`) using automatic temporary `PEBBLE_HOME` redirection, PEP 578 `sys.addaudithook` guards, and AST static checks so tests cannot access or modify `~/.pebble`, leaving `run_backend.py` and packaged builds unaffected.
+- Ignored `**/src-tauri/**` in `frontend/vite.config.ts` to prevent `EBUSY` file-watcher crashes on Cargo build binaries during `npx tauri dev`.
+
 ## 1.4.3
 
 - Added an integrated project terminal powered by Tauri's native Rust PTY (`portable-pty` in `pty.rs` and `lib.rs` with Job Object and exit cleanup) and an `xterm.js` floating glass slip (`ProjectTerminal.vue`, `projectTerminal.ts`), opened from a new terminal button beside `Search in messages` in the chat header (`StreamHead.vue`). Launches in the active project root directory, supports `ps`/`cmd` switching, one-click `cd` sync on project change, left/bottom/corner drag resizing, expand/restore, and Light/Dark theme synchronization.

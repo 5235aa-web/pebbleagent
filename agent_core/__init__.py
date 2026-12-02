@@ -8,6 +8,9 @@ Multi-Agents Module - Pebble多Agent系统
 - 用户直接与专业Agent对话，不经过主Agent
 """
 
+# Install test-run .pebble isolation before any submodule reads PEBBLE_HOME.
+from . import runtime_paths as _runtime_paths  # noqa: F401
+
 # Agent定义和加载（系统B依赖）
 from .agent_loader import (
     AgentDefinition,

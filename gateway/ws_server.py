@@ -385,6 +385,13 @@ async def handle_ws(ws):
             params = req.get("params", {}) or {}
             rid = req.get("id")
 
+            if method == "browser.register":
+                from gateway import browser_bridge
+                browser_bridge.register_client(ws, _loop, bool(params.get("available")))
+                if rid:
+                    await ws.send(json.dumps({"id": rid, "result": {"ok": True}}, ensure_ascii=False))
+                continue
+
             # Prompt submit starts a streaming chat in a background thread
             if method == "prompt.submit":
                 sid = params.get("session_id", "default")
@@ -467,6 +474,11 @@ async def handle_ws(ws):
         logger.error(f"[WS] Error: {e}")
     finally:
         _connections.discard(ws)
+        try:
+            from gateway import browser_bridge
+            browser_bridge.unregister_client(ws)
+        except Exception:
+            pass
 
 
 # ===== LAN listener (TLS, opt-in) =====

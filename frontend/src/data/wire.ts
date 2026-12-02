@@ -7,6 +7,31 @@
 import { gateway, type GatewayEvent } from './gateway'
 import { streamState, replaceStream, clearStream } from './stream'
 import { notify as notifySound } from './notify'
+import { handleBrowserCommand, registerDesktopBrowser } from './embeddedBrowser'
+
+function formatToolArg(name: string, rawArgs: string): string {
+  const clipped = (s: string) => (s.length > 90 ? s.slice(0, 90) + '\u2026' : s)
+  if (name === 'browser' && rawArgs.trim().startsWith('{')) {
+    try {
+      const obj = JSON.parse(rawArgs) as Record<string, unknown>
+      const action = typeof obj.action === 'string' ? obj.action.trim() : ''
+      const params = (obj.params && typeof obj.params === 'object')
+        ? (obj.params as Record<string, unknown>)
+        : obj
+      if (action) {
+        const target =
+          params.query ?? params.url ?? params.key ?? params.selector ?? params.text
+          ?? params.label ?? params.value ?? params.direction ?? params.tab_id
+          ?? (params.ref !== undefined ? `#${params.ref}` : undefined)
+          ?? (params.x !== undefined && params.y !== undefined ? `(${params.x}, ${params.y})` : undefined)
+        return clipped(target !== undefined && target !== '' ? `${action} \u00b7 ${String(target)}` : action)
+      }
+    } catch {
+      // ignore partial streaming JSON
+    }
+  }
+  return clipped(rawArgs)
+}
 
 /* Wall clock of the reply that just ran. The island reads it live while the
    agent works and keeps the final figure once it stops; the next turn resets it
@@ -583,7 +608,7 @@ function onEvent(ev: GatewayEvent) {
         upsertTool(id, {
           id,
           name,
-          arg: args.length > 90 ? args.slice(0, 90) + '…' : args,
+          arg: formatToolArg(name, args),
           status: (ev.type === 'tool.start' ? 'running' : 'streaming') as ToolState,
           input: args,
           durationS: existing?.durationS
@@ -730,6 +755,11 @@ function onEvent(ev: GatewayEvent) {
       return
     }
 
+    case 'browser.command': {
+      void handleBrowserCommand(p)
+      return
+    }
+
     case 'permission.request': {
       const id = String(p.request_id ?? p.id ?? nextId('perm'))
       if (permissions.queue.some(r => r.id === id)) return
@@ -822,6 +852,7 @@ function onEvent(ev: GatewayEvent) {
     case 'gateway.ready': {
       const model = String(p.model ?? '')
       if (model) streamState.model = model
+      registerDesktopBrowser()
       void refreshLlm()
       void pullOrbitTheme()
       if (!bootstrapped) {
@@ -1074,13 +1105,14 @@ function buildHistory(messages: Array<Record<string, unknown>>, only?: CompactSe
         const tid = String(info.id ?? id + '-t' + (seq++))
         const input = String(info.input ?? '')
         const stored = outputs.get(tid)
+        const toolName = String(info.name ?? 'tool')
         blockList.push({
           kind: 'tool',
           id: id + '-tool-' + tid,
           call: {
             id: tid,
-            name: String(info.name ?? 'tool'),
-            arg: input.length > 90 ? input.slice(0, 90) + '\u2026' : input,
+            name: toolName,
+            arg: formatToolArg(toolName, input),
             status: mapToolStatus(String(info.status ?? '')),
             durationS: info.duration ? Number(info.duration) / 1000 : undefined,
             input,

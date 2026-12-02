@@ -42,7 +42,7 @@ def main() -> int:
         description="Read-only policy verification agent",
         tools=ToolPermissions(
             enforce=True,
-            allowed=["read_file", "grep", "glob", "web_search", "fetch_url"],
+            allowed=["read_file", "grep", "glob", "browser", "fetch_url"],
         ),
     )
 
@@ -75,7 +75,8 @@ def main() -> int:
     print(f"[INFO] code_agent schema tool count: {len(names2)}")
     check("code_agent schema includes every base tool", base_names <= names2,
           f"missing {sorted(base_names - names2)}")
-    check("code_agent schema includes web_search", "web_search" in names2)
+    check("code_agent schema includes browser", "browser" in names2)
+    check("code_agent schema excludes removed web_search", "web_search" not in names2)
 
     # 3. no agent_def: unfiltered (backward compatible)
     result3 = svc._get_tools_definition(None)

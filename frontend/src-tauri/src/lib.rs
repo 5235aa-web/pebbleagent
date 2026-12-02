@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Mutex;
 use tauri::Manager;
 
+mod browser;
 mod pty;
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -229,12 +230,27 @@ pub fn run() {
   let app = tauri::Builder::default()
     .plugin(tauri_plugin_shell::init())
     .manage(pty::PtyManager::default())
+    .manage(browser::BrowserManager::default())
     .invoke_handler(tauri::generate_handler![
       get_gateway_token,
       pty::pty_spawn,
       pty::pty_write,
       pty::pty_resize,
-      pty::pty_close
+      pty::pty_close,
+      browser::browser_ensure,
+      browser::browser_set_bounds,
+      browser::browser_new_tab,
+      browser::browser_switch_tab,
+      browser::browser_close_tab,
+      browser::browser_list_tabs,
+      browser::browser_navigate,
+      browser::browser_eval,
+      browser::browser_cdp,
+      browser::browser_screenshot,
+      browser::browser_back,
+      browser::browser_forward,
+      browser::browser_reload,
+      browser::browser_get_info
     ])
     .setup(|app| {
       if cfg!(debug_assertions) {

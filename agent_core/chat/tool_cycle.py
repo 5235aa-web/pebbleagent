@@ -204,4 +204,42 @@ class ToolCycle:
                 "tool_call_id": tool_id,
                 "content": tool_result.output if tool_result else "Error: Tool execution result not found",
             })
+
+        if context.pending_images:
+            self._inject_pending_images(context.pending_images)
         logger.info("[ToolCycle] Tool execution completed")
+
+    def _inject_pending_images(self, images: List[Dict[str, Any]]) -> None:
+        """Append captured screenshots as a multimodal user turn right after tool replies."""
+        marker = "[Browser Screenshot]"
+        # Keep at most 2 recent screenshot turns in the active loop to bound token growth.
+        existing = [
+            i for i, m in enumerate(self.messages)
+            if m.get("role") == "user"
+            and isinstance(m.get("content"), list)
+            and any(isinstance(b, dict) and str(b.get("text", "")).startswith(marker) for b in m["content"])
+        ]
+        for old_idx in existing[:-1]:
+            self.messages[old_idx] = {
+                "role": "user",
+                "content": f"{marker} (earlier screenshot omitted to save context)",
+            }
+
+        blocks: List[Dict[str, Any]] = [
+            {"type": "text", "text": f"{marker} Captured from embedded browser for visual inspection:"}
+        ]
+        for img in images:
+            b64 = img.get("base64") or ""
+            mime = img.get("mime") or "image/png"
+            if not b64:
+                continue
+            url = img.get("url") or ""
+            title = img.get("title") or ""
+            if url or title:
+                blocks.append({"type": "text", "text": f"Page: {title} ({url})".strip()})
+            blocks.append({
+                "type": "image_url",
+                "image_url": {"url": f"data:{mime};base64,{b64}"},
+            })
+        if len(blocks) > 1:
+            self.messages.append({"role": "user", "content": blocks})

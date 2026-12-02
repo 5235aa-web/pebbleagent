@@ -2455,6 +2455,7 @@ dependencies = [
 name = "pebble-orbit-shell"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "log",
  "portable-pty",
  "serde",
@@ -2465,6 +2466,10 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-shell",
  "tauri-plugin-updater",
+ "tokio",
+ "webview2-com",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]

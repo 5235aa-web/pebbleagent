@@ -252,6 +252,15 @@ def handle(ctx, method):
         srv._submit_clarify_answer(answer, request_id, answers)
         return {"id": rid, "result": {"ok": True}}
 
+    if method == "browser.result":
+        from gateway import browser_bridge
+        request_id = str(params.get("request_id") or "")
+        ok = bool(params.get("ok"))
+        result = params.get("result")
+        error = str(params.get("error") or "")
+        browser_bridge.submit_result(request_id, ok, result, error)
+        return {"id": rid, "result": {"ok": True}}
+
     if method == "clarify.list":
         """The pending question, so a reconnecting client does not lose it.
 

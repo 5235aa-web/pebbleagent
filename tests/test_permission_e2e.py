@@ -36,7 +36,7 @@ def main() -> int:
     with open(rules_path, "w", encoding="utf-8") as f:
         json.dump({
             "mode": "manual",
-            "allow": ["read_file", "web_search:*docs.python.org*"],
+            "allow": ["read_file", "browser:navigate:*docs.python.org*"],
             "deny": ["execute_code:rm -rf*", "read_file:*.secret"],
             "ask": ["write_file"],
         }, f)
@@ -56,10 +56,10 @@ def main() -> int:
     ok, why = pm.check_permission_sync("execute_code", "rm -rf /tmp/x")
     check("deny rule", (not ok) and "denied" in why, why)
 
-    ok, why = pm.check_permission_sync("web_search", "https://docs.python.org/3/")
+    ok, why = pm.check_permission_sync("browser", "navigate:https://docs.python.org/3/")
     check("allow pattern", ok, why)
 
-    ok, why = pm.check_permission_sync("web_search", "https://example.com/")
+    ok, why = pm.check_permission_sync("browser", "navigate:https://example.com/")
     check("unmatched low risk allowed", ok and "low risk" in why, why)
 
     ok, why = pm.check_permission_sync("delete_file", "x.py")
@@ -68,6 +68,10 @@ def main() -> int:
     pm.set_mode(PermissionMode.READONLY)
     ok, why = pm.check_permission_sync("read_file", "README.md")
     check("readonly read", ok, why)
+    ok, why = pm.check_permission_sync("browser", "search:python")
+    check("readonly allows browser search", ok, why)
+    ok, why = pm.check_permission_sync("browser", "click:1")
+    check("readonly rejects browser click mutation", (not ok) and "readonly" in why, why)
     ok, why = pm.check_permission_sync("read_file", "app.secret")
     check("readonly honors deny rule", (not ok) and "denied by rule" in why, why)
     ok, why = pm.check_permission_sync("read_file", ".env")

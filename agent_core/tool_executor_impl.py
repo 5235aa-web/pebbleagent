@@ -20,6 +20,7 @@ from .permission_enforcer import PermissionEnforcer
 from .tool_impl.filesystem import FileToolsMixin
 from .tool_impl.execution import ExecutionToolsMixin
 from .tool_impl.web import WebToolsMixin, _sanitize_download_filename  # noqa: F401
+from .tool_impl.browser import BrowserToolsMixin
 from .tool_impl.system import SystemToolsMixin
 from .tool_impl.workspace import WorkspaceToolsMixin
 from .tool_impl.lsp import LspToolsMixin
@@ -36,6 +37,7 @@ class AgentToolExecutorImpl(
     FileToolsMixin,
     ExecutionToolsMixin,
     WebToolsMixin,
+    BrowserToolsMixin,
     SystemToolsMixin,
     WorkspaceToolsMixin,
     LspToolsMixin,

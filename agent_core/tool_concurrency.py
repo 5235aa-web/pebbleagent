@@ -97,8 +97,8 @@ WRITE_TOOLS: Set[str] = {
     # Todo 写入
     "todo_write",
     
-    # 网络搜索（外部 API 礼貌串行）
-    "web_search",
+    # 内置浏览器共享桌面 WebView 视图，串行执行
+    "browser",
     "browser_download",
 }
 

@@ -30,6 +30,23 @@
 > - **macOS:** Verified and running cleanly in **Web UI mode** (`start_backend.sh` + Vite frontend). Desktop shell bundling is currently Windows-only because sidecar management relies on Win32 APIs.
 > - **Linux:** Uses the same Python + Node Web UI workflow (untested).
 
+---
+
+## Changelog
+
+**Current Version: `v1.4.4`** — View full release notes in [CHANGELOG.md](CHANGELOG.md).
+
+`v1.4.4` adds a **Built-in Multi-Tab Desktop Browser** (WebView2 drawer for background automation and manual CAPTCHA/login handoff) exposed as a single compact, cache-stable `browser(action, params)` tool with multimodal screenshots, CDP coordinate/hover/keyboard input, `<select>` selection, container scrolling, conditional `wait`, and Google search with Bing US fallback—plus **Strict `.pebble` Test Isolation** (PEP 578 audit guards and AST checks protecting `~/.pebble`) and a Windows `npx tauri dev` Vite watcher fix.
+
+<details>
+<summary>Previous release summary (<code>v1.4.3</code>)</summary>
+
+`v1.4.3` adds an integrated **Project Terminal** (`portable-pty` + `xterm.js` floating glass drawer), moves **Token Balance** into the **Context** panel, unifies top-bar sheets with frosted-glass styling, and updates the desktop branding (`pebble-agent`, `PA` icon set).
+
+</details>
+
+---
+
 ## Features
 
 - **Code Knowledge Base (CKB).** The agent indexes your repository into a chaptered knowledge base, verifies it against the source, and keeps it in sync as the project evolves.

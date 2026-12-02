@@ -574,21 +574,60 @@ def get_tools_definition() -> List[Dict[str, Any]]:
                 }
             }
         },
-        # ==================== 网络访问 ====================
+        # ==================== 网络与内置浏览器 ====================
         {
             "type": "function",
             "function": {
-                "name": "web_search",
-                "description": "搜索互联网获取实时信息，返回标题、摘要和 URL。**必须使用英文关键词**：中文查询会被搜索引擎落到本地化源，结果质量明显更差，技术问题尤其要用英文术语（用 python asyncio timeout，不要用 python 异步超时）。请求按 DuckDuckGo → Bing 国际版 依次尝试，前一个拿不到结果才降级；全部失败时考虑换更常见的英文关键词重试。禁止使用代码执行来模拟 HTTP 请求或爬取网页。",
+                "name": "browser",
+                "description": (
+                    "内置桌面真实浏览器（WebView2，保留登录态与 Cookie，支持多标签页与视觉截图）。通过 action + params 调度子功能：\n"
+                    "- search {query, engine?, tab_id?} — 联网搜索（默认 Google；遇人机验证立即停止并提示用户手动完成；仅非验证加载失败时降级 Bing 国际版）\n"
+                    "- navigate {url, wait_ms?, tab_id?} — 打开 http/https 页面并返回 [ref] 与可见文本\n"
+                    "- snapshot {offset?, limit?, text_offset?, max_text?, tab_id?} — 读取/分页获取当前页 [ref]、<select> 选项及正文\n"
+                    "- screenshot {tab_id?} — 截取 PNG 视觉截图附入对话供看图（返回图像尺寸与 CSS 视口/DPR）\n"
+                    "- click {ref|selector|(x,y,coordinate_space?), button?, double_click?, tab_id?} — 点击元素或视口坐标\n"
+                    "- hover {ref|selector|(x,y,coordinate_space?), tab_id?} — 鼠标悬停触发菜单/Tooltip\n"
+                    "- press_key {key, ref|selector?, tab_id?} — 发送真实按键或组合键（Escape/Tab/Enter/ArrowDown/PageDown/Ctrl+A 等）\n"
+                    "- select {ref|selector, value|label|index, tab_id?} — 选择 <select> 下拉框选项\n"
+                    "- type {text, ref|selector, submit?, clear?, tab_id?} — 在输入框填表并可选回车提交\n"
+                    "- scroll {direction?, amount?, ref|selector?, tab_id?} — 滚动页面或指定内部容器（up/down/top/bottom/left/right）\n"
+                    "- wait {selector?, text?, gone?, timeout_ms?, tab_id?} — 条件等待元素/文本出现或消失\n"
+                    "- back {tab_id?} | tabs {} | new_tab {url?, activate?} | switch_tab {tab_id} | close_tab {tab_id}\n"
+                    "- help {topic?} — 查看指定 action 或全部动作的完整参数说明与示例"
+                ),
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "query": {
+                        "action": {
                             "type": "string",
-                            "description": "搜索查询，必须使用英文关键词，尽量具体"
+                            "enum": [
+                                "help",
+                                "search",
+                                "navigate",
+                                "snapshot",
+                                "screenshot",
+                                "click",
+                                "hover",
+                                "press_key",
+                                "select",
+                                "type",
+                                "scroll",
+                                "wait",
+                                "back",
+                                "tabs",
+                                "new_tab",
+                                "switch_tab",
+                                "close_tab",
+                            ],
+                            "description": "要执行的浏览器子操作"
+                        },
+                        "params": {
+                            "type": "object",
+                            "description": "该 action 对应的参数对象（如 {\"query\": \"...\"} 或 {\"ref\": 1}）",
+                            "additionalProperties": True
                         }
                     },
-                    "required": ["query"]
+                    "required": ["action"]
                 }
             }
         },

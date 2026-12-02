@@ -51,7 +51,7 @@ def main() -> int:
         "grep": PermissionType.FILE_READ,
         "glob": PermissionType.FILE_READ,
         "lsp": PermissionType.FILE_READ,
-        "web_search": PermissionType.NETWORK_FETCH,
+        "browser": PermissionType.NETWORK_FETCH,
         "browser_download": PermissionType.NETWORK_FETCH,
         "fetch_url": PermissionType.NETWORK_FETCH,
         "mcp__github__search_repositories": PermissionType.MCP_TOOL,
