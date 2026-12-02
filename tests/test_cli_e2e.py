@@ -73,7 +73,21 @@ def run_cli(args, stdin_text=None, env_extra=None, timeout=30):
     )
 
 
+def _ensure_cli_binary():
+    if os.path.isfile(PEBBLE_EXE):
+        return
+    cargo = shutil.which("cargo")
+    manifest = os.path.join(ROOT, "cli", "Cargo.toml")
+    if cargo and os.path.isfile(manifest):
+        subprocess.run(
+            [cargo, "build", "--release", "--manifest-path", manifest],
+            cwd=ROOT,
+            check=True,
+        )
+
+
 def main():
+    _ensure_cli_binary()
     check("pebble binary exists", os.path.isfile(PEBBLE_EXE), PEBBLE_EXE)
 
     r_ver = run_cli(["--version"])
@@ -161,13 +175,12 @@ def main():
             return
 
         if text == "TRIGGER_CLARIFY":
-            from agent_core.state.question import QuestionManager
             write_event("clarify.request", {
                 "request_id": "q_cli_1",
                 "question": "Pick style?",
                 "choices": ["A", "B"],
             })
-            # Wait briefly for clarify.respond to populate QuestionManager
+            # Wait briefly for clarify.respond to populate _clarify_answers
             for _ in range(50):
                 ans = gw_server._clarify_answers.get("q_cli_1") if hasattr(gw_server, "_clarify_answers") else None
                 if ans is not None:
