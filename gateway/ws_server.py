@@ -723,11 +723,17 @@ async def main(host: str = "127.0.0.1", port: int = 19876):
             logger.info("[WS] LAN listener disabled (enable from Settings > Connection)")
         await asyncio.Future()  # run forever
 
-def run_server(host: str = "127.0.0.1", port: int = 19876):
+def run_server(host: Optional[str] = None, port: Optional[int] = None):
     """Entry point: run the WebSocket server."""
+    resolved_host = (host or os.environ.get("PEBBLE_WS_HOST") or "127.0.0.1").strip()
+    if port is not None:
+        resolved_port = int(port)
+    else:
+        raw_port = (os.environ.get("PEBBLE_WS_PORT") or "").strip()
+        resolved_port = int(raw_port) if raw_port else 19876
     from gateway.log_setup import setup_logging
     setup_logging()
-    asyncio.run(main(host, port))
+    asyncio.run(main(resolved_host, resolved_port))
 
 if __name__ == "__main__":
     run_server()

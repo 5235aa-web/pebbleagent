@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite --port 5180",
     "build": "vue-tsc --noEmit && vite build",
+    "build:cli": "cargo build --release --manifest-path ../cli/Cargo.toml",
+    "prepare-bundle": "node scripts/prepare-bundle.mjs",
     "preview": "vite preview --port 5180",
     "tauri": "tauri",
     "publish": "node scripts/publish.mjs",

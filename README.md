@@ -34,14 +34,26 @@
 
 ## Changelog
 
-**Current Version: `v1.4.5`** — View full release notes in [CHANGELOG.md](CHANGELOG.md).
+**Current Version: `v1.4.6`** — View full release notes in [CHANGELOG.md](CHANGELOG.md).
 
-`v1.4.5` streamlines the top **Live Run** island (hiding the status dot/headline and enlarging the live metrics readout), fixes **Context Breakdown** persistence and cross-session reset/alignment (with `1M` default window fallback, image token accounting, live session cache-hit updates, and `<1%` sub-percent display), adds a frosted-glass **Issues & Feedback** popover beside Notifications to open GitHub Issues in the system browser, and replaces `Pair a device` in the Command Palette with `Issues & feedback`.
+`v1.4.6` adds a lightweight standalone **Console CLI & MCP stdio Server** (`pebble.exe`, ~517 KB, bundled with Tauri builds) so external agents, IDEs, and scripts can orchestrate Pebble Agent directly:
+
+- **CLI mode (`pebble run`)**: Attaches to an open Pebble desktop app (live-syncing into the UI) or launches a pipe-isolated headless backend, supporting `--cwd`, `-s/--session`, `--agent`, `--model`, `--permission-mode <ask|read-only|auto|deny|wait>`, `--timeout`, `--json`, `--stream-json`, `--stdin`, plus `status`, `agents`, `models`, `sessions`, `daemon <start|stop|status>`, `rpc`, and `path-install`.
+- **MCP mode (`pebble mcp`)**: Exposes 7 self-describing MCP tools (`pebble_run_task`, `pebble_status`, `pebble_list_agents`, `pebble_list_models`, `pebble_list_sessions`, `pebble_get_session`, `pebble_interrupt_session`) over stdio for Claude Desktop, Claude Code, Cursor, Antigravity, etc.
+
+```powershell
+# CLI: run a task & get structured JSON (run `pebble path-install` once to add to PATH)
+pebble run --cwd E:\myproject --permission-mode read-only --json "Check recent diffs"
+pebble run -s <session_id> --permission-mode auto --timeout 120 --json "Apply the fix"
+
+# MCP client config (`mcpServers`):
+#   "command": "<path>\\pebble.exe", "args": ["mcp", "--permission-mode", "read-only"]
+```
 
 <details>
-<summary>Previous release summary (<code>v1.4.4</code>)</summary>
+<summary>Previous release summary (<code>v1.4.5</code>)</summary>
 
-`v1.4.4` adds a **Built-in Multi-Tab Desktop Browser** (WebView2 drawer for background automation and manual CAPTCHA/login handoff) exposed as a single compact, cache-stable `browser(action, params)` tool with multimodal screenshots, CDP coordinate/hover/keyboard input, `<select>` selection, container scrolling, conditional `wait`, and Google search with Bing US fallback—plus **Strict `.pebble` Test Isolation** (PEP 578 audit guards and AST checks protecting `~/.pebble`) and a Windows `npx tauri dev` Vite watcher fix.
+`v1.4.5` streamlines the top **Live Run** island (hiding the status dot/headline and enlarging the live metrics readout), fixes **Context Breakdown** persistence and cross-session reset/alignment (with `1M` default window fallback, image token accounting, live session cache-hit updates, and `<1%` sub-percent display), adds a frosted-glass **Issues & Feedback** popover beside Notifications to open GitHub Issues in the system browser, and replaces `Pair a device` in the Command Palette with `Issues & feedback`.
 
 </details>
 

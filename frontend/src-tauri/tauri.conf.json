@@ -1,13 +1,13 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "pebble-agent",
-  "version": "1.4.5",
+  "version": "1.4.6",
   "identifier": "com.pebble.agent.orbit",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:5180",
     "beforeDevCommand": "npm run dev",
-    "beforeBuildCommand": "npm run build"
+    "beforeBuildCommand": "npm run prepare-bundle"
   },
   "app": {
     "windows": [

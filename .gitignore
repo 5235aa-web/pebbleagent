@@ -54,6 +54,7 @@ frontend/src-tauri/.fingerprint/
 frontend/src-tauri/.cargo/
 frontend/src-tauri/gen/
 frontend/src-tauri/binaries/
+/cli/target/
 
 # Updater signing keys: the private half signs installers and must never be
 # committed (the repository is public). Only the public key in tauri.conf.json

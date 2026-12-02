@@ -7,6 +7,31 @@ which is what the in-app update sheet shows before installing. Add the section
 before running `npm run release`; the release stops if it is missing, because a
 feed with empty notes tells the user nothing.
 
+## 1.4.6
+
+- Added a standalone lightweight Rust console CLI & MCP stdio server (`cli/`, `pebble.exe`, ~517 KB) bundled into Tauri release builds via `frontend/scripts/prepare-bundle.mjs` and `tauri.conf.json` (`beforeBuildCommand`), enabling external agents, scripts, and automation tools to drive Pebble Agent cleanly on Windows.
+- Added headless backend lifecycle & WebSocket JSON-RPC orchestration (`cli/src/ws.rs`, `cli/src/backend.rs`, `cli/src/ops.rs`, `cli/src/client.rs`, `gateway/ws_server.py`): automatically attaches to a running desktop app at `ws://127.0.0.1:19876` (via `~/.pebble/gateway.token`, so runs also stream live in the UI) or spawns `pebble-backend` / `run_backend.py` headlessly with `CreateProcessW(..., bInheritHandles = FALSE)` pipe isolation and optional `PEBBLE_WS_HOST` / `PEBBLE_WS_PORT` overrides.
+- Added CLI subcommands (`cli/src/main.rs`) and MCP stdio server (`cli/src/mcp.rs`) with 7 self-describing MCP tools (`pebble_run_task`, `pebble_status`, `pebble_list_agents`, `pebble_list_models`, `pebble_list_sessions`, `pebble_get_session`, `pebble_interrupt_session`), non-TTY permission handling (`ask | read-only | auto | deny | wait`), automatic non-interactive clarification replies, and timeout/Ctrl+C `session.interrupt` abort handling (`tests/test_cli_e2e.py`).
+- **Usage — CLI (`pebble.exe`):**
+  - Register install folder in Windows User `PATH`: `pebble path-install`
+  - Run a task for scripts / external agents (structured JSON or NDJSON stream):
+    - Read-only review: `pebble run --cwd E:\myproject --permission-mode read-only --json "Review recent changes"`
+    - Full execution with timeout & session follow-up: `pebble run --cwd E:\myproject --permission-mode auto --timeout 120 --json "Fix unit test failures"`, then `pebble run -s <session_id> --json "Verify edge cases"`
+    - Streaming pipe input: `echo "Summarize repo" | pebble run --stdin --stream-json`
+  - Manage headless daemon & inspect state: `pebble daemon <start|stop|status>`, `pebble status`, `pebble agents`, `pebble models`, `pebble sessions`, `pebble rpc <METHOD> [JSON]`
+- **Usage — MCP Server (`pebble mcp`):** Add to any MCP-compatible client config (Claude Desktop, Claude Code, Cursor, Antigravity, Windsurf, etc.):
+  ```json
+  {
+    "mcpServers": {
+      "pebble-agent": {
+        "command": "<install-dir-or-cli-path>\\pebble.exe",
+        "args": ["mcp", "--permission-mode", "read-only"]
+      }
+    }
+  }
+  ```
+  (Use `"auto"` instead of `"read-only"` to allow file writes/commands unattended, or `"wait"` to approve prompts in an open Pebble desktop window.)
+
 ## 1.4.5
 
 - Simplified the top live run island (`IslandWrap.vue`, `orbit.css`) by commenting out the left status pulse dot and status text while increasing the font size of the token rate, context share, cost, and timer metrics (`12px`).
