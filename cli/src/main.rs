@@ -487,6 +487,7 @@ fn run_command(args: &[String]) -> Result<u8, (u8, String)> {
     let req = TaskRequest {
         prompt,
         session_id: opts.session_id.clone(),
+        fallback_session_id: None,
         project_path,
         agent: opts.agent.clone(),
         model: opts.model.clone(),

@@ -16,11 +16,17 @@ pub struct McpConfig {
     pub default_timeout_secs: Option<u64>,
 }
 
+#[derive(Default)]
+struct McpState {
+    owned_backend: Option<ManagedBackend>,
+    active_session_id: Option<String>,
+}
+
 pub fn serve_stdio(cfg: McpConfig) -> u8 {
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut out = io::BufWriter::new(stdout.lock());
-    let mut owned_backend: Option<ManagedBackend> = None;
+    let mut state = McpState::default();
 
     for line_res in stdin.lock().lines() {
         let line = match line_res {
@@ -58,7 +64,7 @@ pub fn serve_stdio(cfg: McpConfig) -> u8 {
         let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
         let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
 
-        let resp = match handle_mcp_request(method, &params, &cfg, &mut owned_backend) {
+        let resp = match handle_mcp_request(method, &params, &cfg, &mut state) {
             Ok(result) => json!({
                 "jsonrpc": "2.0",
                 "id": id,
@@ -91,13 +97,13 @@ fn handle_mcp_request(
     method: &str,
     params: &Value,
     cfg: &McpConfig,
-    owned_backend: &mut Option<ManagedBackend>,
+    state: &mut McpState,
 ) -> Result<Value, (i32, String)> {
     match method {
         "initialize" => Ok(handle_initialize(params)),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tool_definitions() })),
-        "tools/call" => handle_tools_call(params, cfg, owned_backend),
+        "tools/call" => handle_tools_call(params, cfg, state),
         "resources/list" => Ok(json!({ "resources": [] })),
         "prompts/list" => Ok(json!({ "prompts": [] })),
         other => Err((-32601, format!("Method not found: {other}"))),
@@ -126,7 +132,7 @@ fn handle_initialize(params: &Value) -> Value {
             "name": "pebble-agent",
             "version": env!("CARGO_PKG_VERSION")
         },
-        "instructions": "Use these tools to delegate tasks to Pebble Agent (local workspace tools, configured LLM providers, skills, MCP tools, memory, and built-in browser when Pebble desktop app is open). Call pebble_list_agents or pebble_list_models to inspect available specialists/models, then invoke pebble_run_task. Pass session_id back to continue a multi-turn conversation."
+        "instructions": "Use these tools to delegate tasks to Pebble Agent (local workspace tools, configured LLM providers, skills, MCP tools, memory, and built-in browser when Pebble desktop app is open). Call pebble_list_agents or pebble_list_models to inspect available specialists/models, then invoke pebble_run_task. By default, pebble_run_task automatically stays in the same active Pebble session across calls; only set new_session=true when a fresh unrelated context is strictly necessary or explicitly requested by the user."
     })
 }
 
@@ -134,7 +140,7 @@ fn tool_definitions() -> Value {
     json!([
         {
             "name": "pebble_run_task",
-            "description": "Execute a prompt or sub-task using Pebble Agent and return the final response along with session_id, tool_calls, and token usage. When Pebble desktop app is open, execution is also visible live in the UI and built-in browser tools are available.",
+            "description": "Execute a prompt or sub-task using Pebble Agent and return the final response along with session_id, tool_calls, and token usage. Reuses the active Pebble session automatically across calls unless new_session=true or a different session_id is explicitly provided. When Pebble desktop app is open, execution is also visible live in the UI and built-in browser tools are available.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -148,7 +154,11 @@ fn tool_definitions() -> Value {
                     },
                     "session_id": {
                         "type": "string",
-                        "description": "Existing Pebble session ID to continue. Omit to create a fresh session."
+                        "description": "Optional explicit Pebble session ID to target. Omit to continue the active session automatically."
+                    },
+                    "new_session": {
+                        "type": "boolean",
+                        "description": "Set to true ONLY when starting a brand-new unrelated session is necessary or explicitly requested by the user."
                     },
                     "agent": {
                         "type": "string",
@@ -257,7 +267,7 @@ fn tool_definitions() -> Value {
 fn handle_tools_call(
     params: &Value,
     cfg: &McpConfig,
-    owned_backend: &mut Option<ManagedBackend>,
+    state: &mut McpState,
 ) -> Result<Value, (i32, String)> {
     let tool_name = params
         .get("name")
@@ -269,17 +279,17 @@ fn handle_tools_call(
     }
 
     match tool_name {
-        "pebble_run_task" => call_run_task(&args, cfg, owned_backend),
-        "pebble_status" => call_simple(cfg, owned_backend, |client| {
+        "pebble_run_task" => call_run_task(&args, cfg, state),
+        "pebble_status" => call_simple(cfg, &mut state.owned_backend, |client| {
             query_status(client, &cfg.common)
         }),
-        "pebble_list_agents" => call_simple(cfg, owned_backend, |client| {
+        "pebble_list_agents" => call_simple(cfg, &mut state.owned_backend, |client| {
             client
                 .request("agent.list", json!({}), Duration::from_secs(10))
                 .map_err(|e| e.to_string())
         }),
         "pebble_list_models" => {
-            call_simple(cfg, owned_backend, query_models_redacted)
+            call_simple(cfg, &mut state.owned_backend, query_models_redacted)
         }
         "pebble_list_sessions" => {
             let project_path = args
@@ -289,7 +299,7 @@ fn handle_tools_call(
                 .filter(|s| !s.is_empty())
                 .map(ToString::to_string);
             let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20);
-            call_simple(cfg, owned_backend, |client| {
+            call_simple(cfg, &mut state.owned_backend, |client| {
                 let mut rpc_params = json!({ "limit": limit });
                 if let Some(p) = project_path {
                     rpc_params["project_path"] = Value::String(p);
@@ -308,7 +318,7 @@ fn handle_tools_call(
                 .ok_or((-32602, "Missing required argument: session_id".to_string()))?
                 .to_string();
             let max_messages = args.get("max_messages").and_then(|v| v.as_u64());
-            call_simple(cfg, owned_backend, |client| {
+            call_simple(cfg, &mut state.owned_backend, |client| {
                 let mut res = client
                     .request("session.resume", json!({ "session_id": sid }), Duration::from_secs(15))
                     .map_err(|e| e.to_string())?;
@@ -331,7 +341,7 @@ fn handle_tools_call(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(ToString::to_string);
-            call_simple(cfg, owned_backend, |client| {
+            call_simple(cfg, &mut state.owned_backend, |client| {
                 let rpc_params = match sid {
                     Some(s) => json!({ "session_id": s }),
                     None => json!({}),
@@ -371,7 +381,7 @@ where
 fn call_run_task(
     args: &Value,
     cfg: &McpConfig,
-    owned_backend: &mut Option<ManagedBackend>,
+    state: &mut McpState,
 ) -> Result<Value, (i32, String)> {
     let prompt = args
         .get("prompt")
@@ -394,6 +404,11 @@ fn call_run_task(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToString::to_string);
+
+    let new_session = args
+        .get("new_session")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
 
     let agent = args
         .get("agent")
@@ -431,14 +446,21 @@ fn call_run_task(
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
 
-    let (mut client, _) = match connect_gateway_with_holder(&cfg.common, owned_backend) {
+    let (mut client, _) = match connect_gateway_with_holder(&cfg.common, &mut state.owned_backend) {
         Ok(ok) => ok,
         Err((_, msg)) => return Ok(mcp_error_result(&msg, None)),
+    };
+
+    let fallback_session_id = if session_id.is_none() && !new_session {
+        state.active_session_id.clone()
+    } else {
+        None
     };
 
     let req = TaskRequest {
         prompt,
         session_id,
+        fallback_session_id,
         project_path,
         agent,
         model,
@@ -453,6 +475,7 @@ fn call_run_task(
 
     match outcome {
         Ok(mut res) => {
+            state.active_session_id = Some(res.session_id.clone());
             if !include_reasoning {
                 res.reasoning = None;
             }

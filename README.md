@@ -34,7 +34,12 @@
 
 ## Changelog
 
-**Current Version: `v1.4.6`** — View full release notes in [CHANGELOG.md](CHANGELOG.md).
+**Current Version: `v1.4.7`** — View full release notes in [CHANGELOG.md](CHANGELOG.md).
+
+`v1.4.7` makes **MCP single-session continuity** the default (`cli/src/mcp.rs`, `cli/src/ops.rs`): `pebble_run_task` automatically remembers and resumes the active Pebble session across turns when external agents omit `session_id` (falling back to creating a new one if deleted or busy), and exposes a `new_session: true` parameter only when an isolated fresh conversation is genuinely needed or explicitly requested—while keeping CLI `pebble run` invocations isolated per run unless `-s/--session` is passed. Also fixes CI `ruff` linting and adds automatic `pebble.exe` builds on fresh checkouts in `tests/test_cli_e2e.py`.
+
+<details>
+<summary>Previous release summary (<code>v1.4.6</code>)</summary>
 
 `v1.4.6` adds a lightweight standalone **Console CLI & MCP stdio Server** (`pebble.exe`, ~517 KB, bundled with Tauri builds) so external agents, IDEs, and scripts can orchestrate Pebble Agent directly:
 
@@ -49,11 +54,6 @@ pebble run -s <session_id> --permission-mode auto --timeout 120 --json "Apply th
 # MCP client config (`mcpServers`):
 #   "command": "<path>\\pebble.exe", "args": ["mcp", "--permission-mode", "read-only"]
 ```
-
-<details>
-<summary>Previous release summary (<code>v1.4.5</code>)</summary>
-
-`v1.4.5` streamlines the top **Live Run** island (hiding the status dot/headline and enlarging the live metrics readout), fixes **Context Breakdown** persistence and cross-session reset/alignment (with `1M` default window fallback, image token accounting, live session cache-hit updates, and `<1%` sub-percent display), adds a frosted-glass **Issues & Feedback** popover beside Notifications to open GitHub Issues in the system browser, and replaces `Pair a device` in the Command Palette with `Issues & feedback`.
 
 </details>
 

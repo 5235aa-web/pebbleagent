@@ -7,6 +7,12 @@ which is what the in-app update sheet shows before installing. Add the section
 before running `npm run release`; the release stops if it is missing, because a
 feed with empty notes tells the user nothing.
 
+## 1.4.7
+
+- Added automatic single-session continuity by default for the MCP stdio server (`cli/src/mcp.rs`, `cli/src/ops.rs`): `pebble_run_task` now tracks `active_session_id` per MCP server process and automatically resumes the active idle session across consecutive calls even when external agents omit `session_id` (falling back smoothly to creating a fresh session if the previous session was deleted or is currently busy), while keeping CLI `pebble run` invocations isolated unless `-s/--session` is passed.
+- Added an explicit `new_session` boolean parameter and updated `initialize.instructions` / `pebble_run_task` schema guidance so callers keep all related tasks inside the same Pebble session unless `new_session: true` is strictly necessary or explicitly requested by the user.
+- Fixed CI lint and fresh-checkout execution in `tests/test_cli_e2e.py`: removed an unused `QuestionManager` import reported by `ruff`, added automatic `cargo build --release --manifest-path cli/Cargo.toml` when `pebble.exe` has not yet been built, and added end-to-end coverage for sticky MCP session reuse and `new_session=true`.
+
 ## 1.4.6
 
 - Added a standalone lightweight Rust console CLI & MCP stdio server (`cli/`, `pebble.exe`, ~517 KB) bundled into Tauri release builds via `frontend/scripts/prepare-bundle.mjs` and `tauri.conf.json` (`beforeBuildCommand`), enabling external agents, scripts, and automation tools to drive Pebble Agent cleanly on Windows.

@@ -394,7 +394,25 @@ def main():
                 "method": "tools/call",
                 "params": {"name": "pebble_run_task", "arguments": {"prompt": "TRIGGER_PERM_EXEC", "permission_mode": "auto"}},
             })
-            check("mcp permission_mode=auto approves exec", m_perm.get("result", {}).get("structuredContent", {}).get("text") == "perm_approved=True", m_perm)
+            check(
+                "mcp default sticky session reuses active session_id",
+                m_perm.get("result", {}).get("structuredContent", {}).get("text") == "perm_approved=True"
+                and m_perm.get("result", {}).get("structuredContent", {}).get("session_id") == m_sid,
+                m_perm,
+            )
+
+            m_new = mcp_call({
+                "jsonrpc": "2.0",
+                "id": 81,
+                "method": "tools/call",
+                "params": {"name": "pebble_run_task", "arguments": {"prompt": "fresh session task", "new_session": True}},
+            })
+            m_sid_new = m_new.get("result", {}).get("structuredContent", {}).get("session_id")
+            check(
+                "mcp new_session=true starts a distinct session",
+                bool(m_sid_new) and m_sid_new != m_sid,
+                m_new,
+            )
 
             m_to = mcp_call({
                 "jsonrpc": "2.0",

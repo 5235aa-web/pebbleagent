@@ -189,6 +189,7 @@ pub fn connect_gateway_with_holder(
 pub struct TaskRequest {
     pub prompt: String,
     pub session_id: Option<String>,
+    pub fallback_session_id: Option<String>,
     pub project_path: Option<String>,
     pub agent: Option<String>,
     pub model: Option<String>,
@@ -295,18 +296,35 @@ pub fn execute_prompt(
             existing.clone()
         }
         None => {
-            let params = match &req.project_path {
-                Some(p) => json!({ "project_path": p }),
-                None => json!({}),
-            };
-            let created = client
-                .request("session.create", params, Duration::from_secs(15))
-                .map_err(|e| (1u8, format!("session.create failed: {e}")))?;
-            created
-                .get("session_id")
-                .and_then(|v| v.as_str())
-                .map(ToString::to_string)
-                .ok_or((1u8, "session.create returned no session_id".to_string()))?
+            let mut reused: Option<String> = None;
+            if let Some(prev) = &req.fallback_session_id {
+                if let Ok(res) = client.request(
+                    "session.resume",
+                    json!({ "session_id": prev }),
+                    Duration::from_secs(15),
+                ) {
+                    if res.get("running").and_then(|v| v.as_bool()) != Some(true) {
+                        reused = Some(prev.clone());
+                    }
+                }
+            }
+            match reused {
+                Some(existing) => existing,
+                None => {
+                    let params = match &req.project_path {
+                        Some(p) => json!({ "project_path": p }),
+                        None => json!({}),
+                    };
+                    let created = client
+                        .request("session.create", params, Duration::from_secs(15))
+                        .map_err(|e| (1u8, format!("session.create failed: {e}")))?;
+                    created
+                        .get("session_id")
+                        .and_then(|v| v.as_str())
+                        .map(ToString::to_string)
+                        .ok_or((1u8, "session.create returned no session_id".to_string()))?
+                }
+            }
         }
     };
 
