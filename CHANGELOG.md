@@ -7,6 +7,11 @@ which is what the in-app update sheet shows before installing. Add the section
 before running `npm run release`; the release stops if it is missing, because a
 feed with empty notes tells the user nothing.
 
+## 1.4.8
+
+- Fixed MCP-initiated conversations disappearing from the desktop sidebar after restarting Pebble when the caller omits `cwd` (`cli/src/mcp.rs`, `tests/test_cli_e2e.py`): instead of inheriting the MCP host application's working directory (such as Antigravity's AppData install folder, which is not a registered Pebble workspace), `pebble_run_task` now resolves Pebble's active project via `project.list` (`resolve_active_gateway_project`) so MCP sessions stay filed under the active workspace and remain visible on restart.
+- Updated Windows NSIS installer and uninstaller hooks (`frontend/src-tauri/nsis/hooks.nsh`) to terminate running `pebble.exe` processes alongside `pebble-backend-x86_64-pc-windows-msvc.exe` before copying or removing files, preventing `Error opening file for writing: pebble.exe` locks during updates when external MCP clients are connected.
+
 ## 1.4.7
 
 - Added automatic single-session continuity by default for the MCP stdio server (`cli/src/mcp.rs`, `cli/src/ops.rs`): `pebble_run_task` now tracks `active_session_id` per MCP server process and automatically resumes the active idle session across consecutive calls even when external agents omit `session_id` (falling back smoothly to creating a fresh session if the previous session was deleted or is currently busy), while keeping CLI `pebble run` invocations isolated unless `-s/--session` is passed.

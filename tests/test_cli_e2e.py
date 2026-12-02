@@ -408,9 +408,10 @@ def main():
                 "params": {"name": "pebble_run_task", "arguments": {"prompt": "fresh session task", "new_session": True}},
             })
             m_sid_new = m_new.get("result", {}).get("structuredContent", {}).get("session_id")
+            m_proj_new = m_new.get("result", {}).get("structuredContent", {}).get("project_path")
             check(
-                "mcp new_session=true starts a distinct session",
-                bool(m_sid_new) and m_sid_new != m_sid,
+                "mcp new_session=true starts a distinct session without host cwd leak",
+                bool(m_sid_new) and m_sid_new != m_sid and (m_proj_new is None or os.path.normcase(m_proj_new) != os.path.normcase(os.getcwd())),
                 m_new,
             )
 

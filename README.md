@@ -2,6 +2,10 @@
 
 <img src="assets/logo.png" alt="PEBBLE-AGENT" width="720">
 
+<p>
+  <strong>English</strong> &nbsp;|&nbsp; <a href="README.zh-CN.md">简体中文</a>
+</p>
+
 **A light, extensible desktop AI agent with tools, skills, MCP servers, a self-maintained code knowledge base, and cross-session memory.**
 
 <p>
@@ -34,26 +38,14 @@
 
 ## Changelog
 
-**Current Version: `v1.4.7`** — View full release notes in [CHANGELOG.md](CHANGELOG.md).
+**Current Version: `v1.4.8`** — View full release notes in [CHANGELOG.md](CHANGELOG.md).
 
-`v1.4.7` makes **MCP single-session continuity** the default (`cli/src/mcp.rs`, `cli/src/ops.rs`): `pebble_run_task` automatically remembers and resumes the active Pebble session across turns when external agents omit `session_id` (falling back to creating a new one if deleted or busy), and exposes a `new_session: true` parameter only when an isolated fresh conversation is genuinely needed or explicitly requested—while keeping CLI `pebble run` invocations isolated per run unless `-s/--session` is passed. Also fixes CI `ruff` linting and adds automatic `pebble.exe` builds on fresh checkouts in `tests/test_cli_e2e.py`.
+`v1.4.8` fixes **MCP session persistence visibility on restart** (`cli/src/mcp.rs`) by resolving Pebble's active project via `project.list` whenever `pebble_run_task` omits `cwd` (instead of inheriting the MCP host's binary directory), so conversations initiated from external agents stay visible in the desktop sidebar after restart—and updates the Windows NSIS installer/uninstaller hooks (`hooks.nsh`) to stop running `pebble.exe` MCP processes cleanly before overwriting files during upgrades.
 
 <details>
-<summary>Previous release summary (<code>v1.4.6</code>)</summary>
+<summary>Previous release summary (<code>v1.4.7</code>)</summary>
 
-`v1.4.6` adds a lightweight standalone **Console CLI & MCP stdio Server** (`pebble.exe`, ~517 KB, bundled with Tauri builds) so external agents, IDEs, and scripts can orchestrate Pebble Agent directly:
-
-- **CLI mode (`pebble run`)**: Attaches to an open Pebble desktop app (live-syncing into the UI) or launches a pipe-isolated headless backend, supporting `--cwd`, `-s/--session`, `--agent`, `--model`, `--permission-mode <ask|read-only|auto|deny|wait>`, `--timeout`, `--json`, `--stream-json`, `--stdin`, plus `status`, `agents`, `models`, `sessions`, `daemon <start|stop|status>`, `rpc`, and `path-install`.
-- **MCP mode (`pebble mcp`)**: Exposes 7 self-describing MCP tools (`pebble_run_task`, `pebble_status`, `pebble_list_agents`, `pebble_list_models`, `pebble_list_sessions`, `pebble_get_session`, `pebble_interrupt_session`) over stdio for Claude Desktop, Claude Code, Cursor, Antigravity, etc.
-
-```powershell
-# CLI: run a task & get structured JSON (run `pebble path-install` once to add to PATH)
-pebble run --cwd E:\myproject --permission-mode read-only --json "Check recent diffs"
-pebble run -s <session_id> --permission-mode auto --timeout 120 --json "Apply the fix"
-
-# MCP client config (`mcpServers`):
-#   "command": "<path>\\pebble.exe", "args": ["mcp", "--permission-mode", "read-only"]
-```
+`v1.4.7` makes **MCP single-session continuity** the default (`cli/src/mcp.rs`, `cli/src/ops.rs`): `pebble_run_task` automatically remembers and resumes the active Pebble session across turns when external agents omit `session_id` (falling back to creating a new one if deleted or busy), and exposes a `new_session: true` parameter only when an isolated fresh conversation is genuinely needed or explicitly requested—while keeping CLI `pebble run` invocations isolated per run unless `-s/--session` is passed. Also fixes CI `ruff` linting and adds automatic `pebble.exe` builds on fresh checkouts in `tests/test_cli_e2e.py`.
 
 </details>
 

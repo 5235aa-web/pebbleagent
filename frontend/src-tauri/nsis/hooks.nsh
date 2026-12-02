@@ -19,8 +19,10 @@
 ; taskkill is part of Windows. Nothing here needs a third-party plugin.
 
 !macro NSIS_HOOK_PREINSTALL
-  DetailPrint "Stopping any running Pebble backend..."
+  DetailPrint "Stopping any running Pebble processes..."
   nsExec::ExecToLog 'taskkill /F /T /IM pebble-backend-x86_64-pc-windows-msvc.exe'
+  Pop $0
+  nsExec::ExecToLog 'taskkill /F /T /IM pebble.exe'
   Pop $0
   ; taskkill returns as soon as the kill is issued; Windows still has to unmap
   ; the image and drop the file lock before the copy can take the name.
@@ -28,8 +30,10 @@
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
-  DetailPrint "Stopping any running Pebble backend..."
+  DetailPrint "Stopping any running Pebble processes..."
   nsExec::ExecToLog 'taskkill /F /T /IM pebble-backend-x86_64-pc-windows-msvc.exe'
+  Pop $0
+  nsExec::ExecToLog 'taskkill /F /T /IM pebble.exe'
   Pop $0
   Sleep 800
 !macroend

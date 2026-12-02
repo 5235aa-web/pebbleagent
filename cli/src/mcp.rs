@@ -396,7 +396,6 @@ fn call_run_task(
         .and_then(|v| v.as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let project_path = canonical_project_path(cwd_raw, false);
 
     let session_id = args
         .get("session_id")
@@ -449,6 +448,13 @@ fn call_run_task(
     let (mut client, _) = match connect_gateway_with_holder(&cfg.common, &mut state.owned_backend) {
         Ok(ok) => ok,
         Err((_, msg)) => return Ok(mcp_error_result(&msg, None)),
+    };
+
+    // When the MCP caller omits `cwd`, never inherit the host app's binary folder
+    // (e.g. Antigravity's AppData install dir); resolve Pebble's active project instead.
+    let project_path = match cwd_raw {
+        Some(raw) => canonical_project_path(Some(raw), false),
+        None => resolve_active_gateway_project(&mut client),
     };
 
     let fallback_session_id = if session_id.is_none() && !new_session {
@@ -515,6 +521,17 @@ fn call_run_task(
         }
         Err((_, msg)) => Ok(mcp_error_result(&msg, None)),
     }
+}
+
+fn resolve_active_gateway_project(client: &mut crate::client::RpcClient) -> Option<String> {
+    let res = client
+        .request("project.list", json!({}), Duration::from_secs(5))
+        .ok()?;
+    res.get("active")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
 }
 
 fn mcp_ok_result(text: &str, structured: Option<Value>) -> Value {
