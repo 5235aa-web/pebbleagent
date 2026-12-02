@@ -408,6 +408,11 @@ def handle(ctx, method):
                             ok = history.insert_compaction_result(conv["id"], boundary, summary, kept_agent)
                             if ok:
                                 logger.info(f"[Server] Compressed session {sid}: synced markers to agent_chat.db")
+                                try:
+                                    after_tokens = int((result.get("after") or {}).get("tokens", 0) or 0)
+                                    history.update_conversation_context_messages(conv["id"], after_tokens)
+                                except Exception as snap_err:
+                                    logger.debug(f"[Server] Context snapshot update after compact skipped: {snap_err}")
                             else:
                                 logger.warning(f"[Server] Compressed session {sid}: agent_chat.db marker insert failed")
                     except Exception as e:

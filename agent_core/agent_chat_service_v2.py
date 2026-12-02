@@ -126,8 +126,8 @@ def _pricing_context_limits() -> Dict[str, int]:
 def get_model_context_limit(model_name: str) -> int:
     """根据模型名称获取上下文限制 token 数
 
-    价格表里手工填写的窗口优先，其次按名称匹配，最后落到保守默认值。
-    名字匹配只能覆盖有限的几个关键词，所以新模型一律按 128K 处理，除非
+    价格表里手工填写的窗口优先，其次按名称匹配，最后落到默认兜底窗口（1M）。
+    名字匹配只能覆盖有限的几个关键词，所以未知模型默认按 1M 处理，除非
     用户在计费面板里填了真实窗口。
     """
     if model_name:
@@ -138,7 +138,7 @@ def get_model_context_limit(model_name: str) -> int:
     for key, limit in MODEL_CONTEXT_LIMITS.items():
         if key in name:
             return limit
-    return 128_000  # default fallback（保守窗口，避免未知模型高估）
+    return 1_000_000  # default fallback
 
 # ==================== Token 计数辅助 ====================
 
@@ -185,8 +185,14 @@ def count_messages_tokens(messages: list) -> int:
             total += count_tokens(content)
         elif isinstance(content, list):
             for part in content:
-                if isinstance(part, dict) and isinstance(part.get("text"), str):
+                if not isinstance(part, dict):
+                    continue
+                if isinstance(part.get("text"), str):
                     total += count_tokens(part["text"])
+                elif part.get("type") == "image_url":
+                    img = part.get("image_url")
+                    detail = img.get("detail") if isinstance(img, dict) else None
+                    total += 85 if detail == "low" else 765
         calls = msg.get("tool_calls")
         if calls:
             try:
@@ -1366,6 +1372,12 @@ class AgentChatServiceV2:
                         except Exception as e:
                             logger.debug(f"[Cost] Calibration skipped: {e}")
 
+                        tool_results = summarize_tool_results(messages, turn_start)
+                        try:
+                            history.save_conversation_context_snapshot(conversation_id, breakdown, tool_results)
+                        except Exception as e:
+                            logger.debug(f"[Cost] Context snapshot save skipped: {e}")
+
                         tracker = self._ensure_usage()
                         rate = resolve_cny_per_usd(tracker.pricing)
                         sess_cur = normalize_currency(session_usage.get("currency"), "CNY")
@@ -1379,6 +1391,9 @@ class AgentChatServiceV2:
                             "cny_per_usd": rate,
                             "latest_input_tokens": latest_input,
                             "latest_output_tokens": cost_info.get("output_tokens", 0),
+                            "session_input_tokens": int(session_usage.get("total_input_tokens", 0) or 0),
+                            "session_output_tokens": int(session_usage.get("total_output_tokens", 0) or 0),
+                            "session_cache_hit_tokens": int(session_usage.get("total_cache_hit_tokens", 0) or 0),
                             "model_context_limit": get_model_context_limit(use_model),
                             "period": cost_info.get("period"),  # 本次计费时段 peak/offpeak（分时模型）
                             # 上下文分项：提示词（含经验/项目/备注）、预加载技能、工具 schema、
@@ -1386,7 +1401,7 @@ class AgentChatServiceV2:
                             # 四项之和恒等于真实占用，误差均摊而不是全压到会话上。
                             "context_breakdown": breakdown,
                             # 本轮每个工具的输出占用（明细，不是分项；已含在 messages 里）
-                            "tool_results": summarize_tool_results(messages, turn_start),
+                            "tool_results": tool_results,
                             "this_call": {**cost_info, "model": use_model}
                         }
                     except Exception as e:

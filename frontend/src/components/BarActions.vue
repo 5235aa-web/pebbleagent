@@ -17,6 +17,7 @@
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
         <span class="badge-dot"></span>
       </button>
+      <FeedbackButton />
 
       <div class="theme-pill" id="themePill">
         <button class="on tip" data-theme-set="light" data-tip="Daylight">
@@ -45,5 +46,6 @@
 </template>
 
 <script setup lang="ts">
+import FeedbackButton from './FeedbackButton.vue'
 import UpdateButton from './UpdateButton.vue'
 </script>

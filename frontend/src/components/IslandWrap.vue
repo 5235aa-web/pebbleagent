@@ -1,11 +1,11 @@
 <template>
     <div class="island-wrap">
       <div class="island" :class="{ busy, offline: !online }" id="island">
-        <span class="island-pulse"></span>
+        <!-- <span class="island-pulse"></span>
         <span class="island-text" v-if="busy && toolLabel">Running <b>{{ toolLabel }}</b></span>
         <span class="island-text" v-else-if="busy">{{ idleBusyLabel }}</span>
         <span class="island-text" v-else-if="hasRun">Idle · last reply <b>{{ prettyElapsed }}</b></span>
-        <span class="island-text" v-else>Idle · waiting for a prompt</span>
+        <span class="island-text" v-else>Idle · waiting for a prompt</span> -->
         <span class="eq"><i></i><i></i><i></i><i></i><i></i></span>
         <span class="island-meta">
           <span>{{ rateLabel }}</span>
@@ -55,7 +55,7 @@ onBeforeUnmount(() => {
 const elapsedMs = computed(() =>
   runTiming.running ? Math.max(0, tick.value - runTiming.startAt) : runTiming.elapsedMs
 )
-const hasRun = computed(() => runTiming.running || runTiming.elapsedMs > 0)
+// const hasRun = computed(() => runTiming.running || runTiming.elapsedMs > 0)
 
 function two(n: number): string {
   return String(n).padStart(2, '0')
@@ -116,19 +116,19 @@ const liveBlockKind = computed(() => {
 })
 
 /** The headline for a run with no tool in flight. */
-const idleBusyLabel = computed(() => {
-  const k = liveBlockKind.value
-  return k === 'raw' || k === 'text' || k === 'code' || k === 'mermaid' || k === 'svg' ? 'Writing…' : 'Thinking…'
-})
+// const idleBusyLabel = computed(() => {
+//   const k = liveBlockKind.value
+//   return k === 'raw' || k === 'text' || k === 'code' || k === 'mermaid' || k === 'svg' ? 'Writing…' : 'Thinking…'
+// })
 const elapsedClock = computed(() => clockOf(elapsedMs.value))
 const prettyElapsed = computed(() => prettyOf(elapsedMs.value))
 
 /* What the run is doing right now: a tool in flight, or the plain fact that
    thinking/answer tokens are streaming (task list steps are omitted). */
-const toolLabel = computed(() => {
-  const call = liveTool.value
-  return call && isRunning(call.status) ? call.name : ''
-})
+// const toolLabel = computed(() => {
+//   const call = liveTool.value
+//   return call && isRunning(call.status) ? call.name : ''
+// })
 const toolDetail = computed(() => {
   const call = liveTool.value
   if (call) {
@@ -141,12 +141,13 @@ const toolDetail = computed(() => {
 })
 
 const ctxPct = computed(() => usage.contextPct)
+const ctxUsed = computed(() => (usage.contextTokens || 0) + (usage.contextOut || 0))
 const ctxLimit = computed(() => {
   if (usage.contextLimit) return usage.contextLimit
-  return usage.contextPct > 0 ? Math.round(usage.contextTokens / (usage.contextPct / 100)) : 0
+  return usage.contextPct > 0 ? Math.round(ctxUsed.value / (usage.contextPct / 100)) : 0
 })
 const contextLabel = computed(() => {
-  const used = usage.contextTokens
+  const used = ctxUsed.value
   // No usage payload yet for this run: report the window share rather than a
   // bare zero that reads like a broken counter.
   if (!used) return ctxPct.value + '% of window'

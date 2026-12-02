@@ -34,14 +34,14 @@
 
 ## Changelog
 
-**Current Version: `v1.4.4`** — View full release notes in [CHANGELOG.md](CHANGELOG.md).
+**Current Version: `v1.4.5`** — View full release notes in [CHANGELOG.md](CHANGELOG.md).
 
-`v1.4.4` adds a **Built-in Multi-Tab Desktop Browser** (WebView2 drawer for background automation and manual CAPTCHA/login handoff) exposed as a single compact, cache-stable `browser(action, params)` tool with multimodal screenshots, CDP coordinate/hover/keyboard input, `<select>` selection, container scrolling, conditional `wait`, and Google search with Bing US fallback—plus **Strict `.pebble` Test Isolation** (PEP 578 audit guards and AST checks protecting `~/.pebble`) and a Windows `npx tauri dev` Vite watcher fix.
+`v1.4.5` streamlines the top **Live Run** island (hiding the status dot/headline and enlarging the live metrics readout), fixes **Context Breakdown** persistence and cross-session reset/alignment (with `1M` default window fallback, image token accounting, live session cache-hit updates, and `<1%` sub-percent display), adds a frosted-glass **Issues & Feedback** popover beside Notifications to open GitHub Issues in the system browser, and replaces `Pair a device` in the Command Palette with `Issues & feedback`.
 
 <details>
-<summary>Previous release summary (<code>v1.4.3</code>)</summary>
+<summary>Previous release summary (<code>v1.4.4</code>)</summary>
 
-`v1.4.3` adds an integrated **Project Terminal** (`portable-pty` + `xterm.js` floating glass drawer), moves **Token Balance** into the **Context** panel, unifies top-bar sheets with frosted-glass styling, and updates the desktop branding (`pebble-agent`, `PA` icon set).
+`v1.4.4` adds a **Built-in Multi-Tab Desktop Browser** (WebView2 drawer for background automation and manual CAPTCHA/login handoff) exposed as a single compact, cache-stable `browser(action, params)` tool with multimodal screenshots, CDP coordinate/hover/keyboard input, `<select>` selection, container scrolling, conditional `wait`, and Google search with Bing US fallback—plus **Strict `.pebble` Test Isolation** (PEP 578 audit guards and AST checks protecting `~/.pebble`) and a Windows `npx tauri dev` Vite watcher fix.
 
 </details>
 

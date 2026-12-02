@@ -109,8 +109,8 @@ const ICON = {
   model: glyph('<rect x="4" y="4" width="16" height="16" rx="3"/><rect x="9" y="9" width="6" height="6" rx="1"/>'),
   book: glyph('<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5z"/>'),
   mcp: glyph('<circle cx="12" cy="12" r="3"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="19" r="2"/>'),
-  phone: glyph('<rect x="5" y="2" width="14" height="20" rx="2"/>'),
   tool: glyph('<path d="M14.7 6.3a4 4 0 0 1-5.6 5.6L3 18v3h3l6.1-6.1a4 4 0 0 1 5.6-5.6l-2.6 2.6"/>'),
+  feedback: glyph('<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/><line x1="12" y1="8.5" x2="12" y2="12.5"/><circle cx="12" cy="15.5" r="0.8" fill="currentColor" stroke="none"/>'),
   github: markGlyph(12)
 }
 
@@ -190,9 +190,9 @@ const rows = computed<Row[]>(() => {
       run: () => { nav()?.stage() }
     },
     {
-      id: 'pairing', group: 'panels', title: 'Pair a device',
-      desc: 'QR · single-use code', icon: ICON.phone,
-      run: () => { nav()?.openSheet('sheet-pairing') }
+      id: 'feedback', group: 'panels', title: 'Issues & feedback',
+      desc: 'report a bug or suggest a feature on GitHub', icon: ICON.feedback,
+      run: () => { window.dispatchEvent(new CustomEvent('pebble:open-feedback')) }
     }
   ]
 

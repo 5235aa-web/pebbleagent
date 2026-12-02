@@ -1354,6 +1354,7 @@ export async function loadSession(sessionId: string): Promise<void> {
     sessionState.messageCount = restored.filter(isConversationRow).length
     live = null
     resetTerminalState()
+    resetSessionUsage()
     replaceStream(buildHistory(restored))
     /* Tool calls live inside block arrays now, not as standalone `role: 'tool'`
        rows, so counting message rows under-reported the session total. */
@@ -1434,6 +1435,7 @@ export async function deleteSession(id: string): Promise<boolean> {
       streamState.sessionId = null
       live = null
       resetTerminalState()
+      resetSessionUsage()
       clearStream()
       lastHistory = []
       lastPlan = emptyPlan
@@ -1692,30 +1694,25 @@ export function interruptSession(): boolean {
   return ok
 }
 
-/** Mirrors the per-turn usage the gateway pushes after each call into the dock.
-    Every field is optional on the wire, so a payload that only carries tokens
-    still updates tokens and leaves the cost line alone. */
-function syncUsage(p: Record<string, unknown>): void {
-  /* `message.usage` names the model the backend actually called. The live row
-     paint and the header both read `streamState.model`, so accepting this
-     value keeps the label truthful even when the configured model, the active
-     provider card and the resolved endpoint disagree. */
-  const usedModel = String(p.model ?? '').trim()
-  if (usedModel) streamState.model = usedModel
-  if (typeof p.cny_per_usd === 'number' && p.cny_per_usd > 0) setExchangeRate(p.cny_per_usd)
-  if (typeof p.session_currency === 'string' && p.session_currency) {
-    usage.currency = p.session_currency.toLowerCase()
-  }
-  const cost = Number(p.session_cost ?? p.session_cost_cny ?? NaN)
-  if (Number.isFinite(cost)) usage.sessionCost = cost
-  const tin = Number(p.latest_input_tokens ?? NaN)
-  const tout = Number(p.latest_output_tokens ?? NaN)
-  /* `latest_*` describe one call, while `usage.stats` reports the session total.
-     Writing the single call into `tokensIn`/`tokensOut` made the pane flip between
-     400k and 490M depending on which writer ran last, so the per-call figure only
-     feeds the window occupancy. */
-  if (Number.isFinite(tin)) usage.contextTokens = tin
-  if (Number.isFinite(tout)) usage.contextOut = tout
+function resetSessionUsage(): void {
+  usage.contextPct = 0
+  usage.contextTokens = 0
+  usage.contextOut = 0
+  usage.contextBase = 0
+  usage.contextSkills = 0
+  usage.contextTools = 0
+  usage.contextConv = 0
+  usage.toolResults = []
+  usage.tokensIn = 0
+  usage.tokensOut = 0
+  usage.cacheHit = 0
+  usage.calls = 0
+  usage.sessionCost = 0
+  usage.history = []
+  usage.models = []
+}
+
+function applyContextBreakdown(p: Record<string, unknown>): void {
   /* Real prompt parts from the gateway. The panel scales all four against
      `contextTokens`, so their sum matches the measured prompt instead of leaving
      the conversation as the remainder. */
@@ -1742,17 +1739,47 @@ function syncUsage(p: Record<string, unknown>): void {
         }
       })
   }
-  const cache = Number(p.cache_hit_tokens ?? NaN)
-  if (Number.isFinite(cache)) usage.cacheHit = cache
+}
+
+/** Mirrors the per-turn usage the gateway pushes after each call into the dock.
+    Every field is optional on the wire, so a payload that only carries tokens
+    still updates tokens and leaves the cost line alone. */
+function syncUsage(p: Record<string, unknown>): void {
+  /* `message.usage` names the model the backend actually called. The live row
+     paint and the header both read `streamState.model`, so accepting this
+     value keeps the label truthful even when the configured model, the active
+     provider card and the resolved endpoint disagree. */
+  const usedModel = String(p.model ?? '').trim()
+  if (usedModel) streamState.model = usedModel
+  if (typeof p.cny_per_usd === 'number' && p.cny_per_usd > 0) setExchangeRate(p.cny_per_usd)
+  if (typeof p.session_currency === 'string' && p.session_currency) {
+    usage.currency = p.session_currency.toLowerCase()
+  }
+  const cost = Number(p.session_cost ?? p.session_cost_cny ?? NaN)
+  if (Number.isFinite(cost)) usage.sessionCost = cost
+  const sin = Number(p.session_input_tokens ?? NaN)
+  const sout = Number(p.session_output_tokens ?? NaN)
+  const scache = Number(p.session_cache_hit_tokens ?? p.cache_hit_tokens ?? NaN)
+  if (Number.isFinite(sin)) usage.tokensIn = sin
+  if (Number.isFinite(sout)) usage.tokensOut = sout
+  if (Number.isFinite(scache)) usage.cacheHit = scache
+  const tin = Number(p.latest_input_tokens ?? NaN)
+  const tout = Number(p.latest_output_tokens ?? NaN)
+  /* `latest_*` describe one call, while `usage.stats` (and `session_*`) reports
+     the session total. The per-call figures only feed window occupancy. */
+  if (Number.isFinite(tin)) usage.contextTokens = tin
+  if (Number.isFinite(tout)) usage.contextOut = tout
+  applyContextBreakdown(p)
   const limit = Number(p.model_context_limit ?? NaN)
   if (Number.isFinite(limit) && limit > 0) {
     usage.contextLimit = limit
     /* Only this payload carries the window size, so it is remembered for the next
        page load; otherwise the ring has no denominator after a reload. */
     try { window.localStorage.setItem('pebble.ctxLimit', String(limit)) } catch { /* private mode */ }
-    if (Number.isFinite(tin)) {
-      usage.contextPct = Math.max(0, Math.min(100, Math.round((tin / limit) * 100)))
-    }
+  }
+  if (usage.contextLimit > 0 && (Number.isFinite(tin) || Number.isFinite(tout))) {
+    const occupied = (usage.contextTokens || 0) + (usage.contextOut || 0)
+    usage.contextPct = Math.max(0, Math.min(100, Math.round((occupied / usage.contextLimit) * 100)))
   }
   /* `period` is the billing window (peak / offpeak), never a currency. Comparing
      it against 'cny' failed for every time-of-day model and flipped the whole
@@ -3047,8 +3074,10 @@ export async function refreshPanes(): Promise<void> {
       const calls = st.calls as Array<Record<string, unknown>>
       const last = calls[calls.length - 1]
       const occupied = Number(last?.input_tokens ?? 0) + Number(last?.cache_hit_tokens ?? 0)
-      if (occupied > 0) {
+      const lastOut = Math.max(0, Number(last?.output_tokens ?? 0))
+      if (occupied > 0 || lastOut > 0) {
         usage.contextTokens = occupied
+        usage.contextOut = lastOut
         /* The window size only rides on `message.usage`, so it is cached across
            reloads; without that the ring has no denominator until the next prompt
            and falls back to the prototype's 31%. */
@@ -3057,10 +3086,11 @@ export async function refreshPanes(): Promise<void> {
         const win = usage.contextLimit || cached
         if (win > 0) {
           usage.contextLimit = win
-          usage.contextPct = Math.max(0, Math.min(100, Math.round((occupied / win) * 100)))
+          usage.contextPct = Math.max(0, Math.min(100, Math.round(((occupied + lastOut) / win) * 100)))
         }
       }
     }
+    applyContextBreakdown(st)
     if (Array.isArray(st.models)) {
       usage.models = (st.models as Array<Record<string, unknown>>).map(m => ({
         model: String(m.model_name ?? 'model'),
@@ -3241,12 +3271,16 @@ export async function compressSession(): Promise<CompactOutcome> {
        drops to the real occupancy now instead of waiting for the next prompt. */
     const afterTokens = Number((r.after as Record<string, unknown> | undefined)?.tokens ?? NaN)
     if (Number.isFinite(afterTokens) && afterTokens >= 0) {
-      usage.contextTokens = afterTokens
+      usage.contextConv = afterTokens
+      usage.toolResults = []
+      const promptOverhead = usage.contextBase + usage.contextSkills + usage.contextTools
+      const totalOccupied = promptOverhead + afterTokens
+      usage.contextTokens = totalOccupied
       // What survived the fold is the whole window; the previous call's output
       // is not part of it any more.
       usage.contextOut = 0
       if (usage.contextLimit > 0) {
-        usage.contextPct = Math.max(0, Math.min(100, Math.round((afterTokens / usage.contextLimit) * 100)))
+        usage.contextPct = Math.max(0, Math.min(100, Math.round((totalOccupied / usage.contextLimit) * 100)))
       }
     }
     // The persisted transcript keeps the boundary marker and the summary on top

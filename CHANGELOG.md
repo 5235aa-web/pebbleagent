@@ -7,6 +7,12 @@ which is what the in-app update sheet shows before installing. Add the section
 before running `npm run release`; the release stops if it is missing, because a
 feed with empty notes tells the user nothing.
 
+## 1.4.5
+
+- Simplified the top live run island (`IslandWrap.vue`, `orbit.css`) by commenting out the left status pulse dot and status text while increasing the font size of the token rate, context share, cost, and timer metrics (`12px`).
+- Fixed context breakdown persistence and usage metric consistency across sessions (`agent_chat_history.py`, `agent_chat_service_v2.py`, `usage.py`, `session.py`, `server.py`, `wire.ts`, `ContextPane.vue`, `IslandWrap.vue`): persisted per-conversation `context_snapshot` (`context_breakdown` and `tool_results`) and updated it on compaction, cleared stale usage/context state on session switches (`resetSessionUsage`), forwarded live cumulative session token/cache counters on `message.usage`, added image token estimates to `count_messages_tokens`, aligned `contextOut` window occupancy across the top island and Context pane, displayed sub-0.5% non-zero shares as `<1%`, and set the unknown-model fallback context window to `1,000,000`.
+- Added a frosted-glass **Issues & Feedback** button and dropdown popover (`FeedbackButton.vue`, `BarActions.vue`) beside Notifications in the top bar to open the GitHub create-issue page in the system default browser via `openExternalUrl`, and replaced `Pair a device` in `CommandPalette.vue` with an `Issues & feedback` navigation command.
+
 ## 1.4.4
 
 - Added a built-in multi-tab desktop browser powered by Tauri WebView2 (`browser.rs`, `EmbeddedBrowser.vue`, `browser_bridge.py`) with shared `~/.pebble/browser_profile` session cookies, background agent control, and a resizable/maximizable header drawer (`#embeddedBrowserBtn`) for manual CAPTCHA or login handoff.

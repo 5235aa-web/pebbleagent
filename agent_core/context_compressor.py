@@ -1422,7 +1422,7 @@ SUMMARY_PROMPT_OVERHEAD_TOKENS = 4_000
 CONTEXT_SAFETY_RATIO = 0.10
 
 # Assumed window when the model is unknown.
-FALLBACK_CONTEXT_LIMIT = 128_000
+FALLBACK_CONTEXT_LIMIT = 1_000_000
 
 # Multiplier applied to an uncalibrated estimate. `estimate_tokens` reads English
 # at ~4 chars per token; real mixed code/JSON/Chinese runs closer to 2.5, and

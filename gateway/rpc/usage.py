@@ -105,6 +105,16 @@ def handle(ctx, method):
         stats["range"] = rng
         stats["session_id"] = sid if rng == "session" else None
         stats["model"] = ctx.active_model
+        if rng == "session" and conversation_id is not None:
+            try:
+                snap = history.get_conversation_context_snapshot(conversation_id)
+                if snap:
+                    if isinstance(snap.get("context_breakdown"), dict):
+                        stats["context_breakdown"] = snap["context_breakdown"]
+                    if isinstance(snap.get("tool_results"), list):
+                        stats["tool_results"] = snap["tool_results"]
+            except Exception as e:
+                logger.debug(f"[Usage] Failed to read context snapshot: {e}")
         # The window size otherwise only rides on `message.usage`, so a freshly
         # loaded frontend has no denominator for its context ring until the next
         # prompt produces one.

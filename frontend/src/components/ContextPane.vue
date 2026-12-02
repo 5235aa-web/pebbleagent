@@ -168,8 +168,8 @@ const toolsExpanded = ref(false)
 const usedTokens = computed(() => (usage.contextTokens || 0) + (usage.contextOut || 0))
 const windowSize = computed(() => {
   if (usage.contextLimit) return usage.contextLimit
-  if (usage.contextPct > 0 && usage.contextTokens > 0) {
-    return Math.round(usage.contextTokens / (usage.contextPct / 100))
+  if (usage.contextPct > 0 && usedTokens.value > 0) {
+    return Math.round(usedTokens.value / (usage.contextPct / 100))
   }
   return 1_000_000
 })
@@ -230,13 +230,18 @@ const segments = computed(() => {
   if (!s) {
     return [{ cls: 'seg-free', pct: 100, color: 'var(--surface-3)', label: 'no window reported', raw: '—', pctLabel: '' }]
   }
-  const pct = (n: number) => (n > 0 ? Math.max(1, Math.round((n / s.limit) * 100)) : 0)
+  const barPct = (n: number) => (n > 0 ? Math.max(1, Math.round((n / s.limit) * 100)) : 0)
+  const pctLabel = (n: number) => {
+    if (n <= 0) return '0%'
+    const rounded = Math.round((n / s.limit) * 100)
+    return rounded > 0 ? `${rounded}%` : '<1%'
+  }
   return [
-    { cls: 'seg-sys', pct: pct(s.base), color: 'var(--teal)', label: 'system prompt', raw: s.base.toLocaleString(), pctLabel: `${pct(s.base)}%` },
-    { cls: 'seg-skill', pct: pct(s.skills), color: 'var(--ok)', label: 'preloaded skills', raw: s.skills.toLocaleString(), pctLabel: `${pct(s.skills)}%` },
-    { cls: 'seg-hist', pct: pct(s.conv), color: 'var(--gold)', label: 'conversation', raw: s.conv.toLocaleString(), pctLabel: `${pct(s.conv)}%` },
-    { cls: 'seg-tool', pct: pct(s.tool), color: 'var(--accent)', label: 'tool schemas', raw: s.tool.toLocaleString(), pctLabel: `${pct(s.tool)}%` },
-    { cls: 'seg-free', pct: pct(s.free), color: 'var(--surface-3)', label: 'free', raw: s.free.toLocaleString(), pctLabel: `${pct(s.free)}%` }
+    { cls: 'seg-sys', pct: barPct(s.base), color: 'var(--teal)', label: 'system prompt', raw: s.base.toLocaleString(), pctLabel: pctLabel(s.base) },
+    { cls: 'seg-skill', pct: barPct(s.skills), color: 'var(--ok)', label: 'preloaded skills', raw: s.skills.toLocaleString(), pctLabel: pctLabel(s.skills) },
+    { cls: 'seg-hist', pct: barPct(s.conv), color: 'var(--gold)', label: 'conversation', raw: s.conv.toLocaleString(), pctLabel: pctLabel(s.conv) },
+    { cls: 'seg-tool', pct: barPct(s.tool), color: 'var(--accent)', label: 'tool schemas', raw: s.tool.toLocaleString(), pctLabel: pctLabel(s.tool) },
+    { cls: 'seg-free', pct: barPct(s.free), color: 'var(--surface-3)', label: 'free', raw: s.free.toLocaleString(), pctLabel: pctLabel(s.free) }
   ]
 })
 

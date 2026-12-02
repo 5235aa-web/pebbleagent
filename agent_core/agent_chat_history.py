@@ -133,6 +133,8 @@ def init_agent_chat_db():
     
     # 迁移：为现有表添加 is_pinned 列
     _safe_add_column(cursor, "agent_chat_conversations", "is_pinned", "INTEGER DEFAULT 0")
+    # 迁移：保存最近一次请求的上下文分项（system_base/skills/tools/messages）与本轮工具明细
+    _safe_add_column(cursor, "agent_chat_conversations", "context_snapshot", "TEXT")
     
     # 迁移：为 agent_chat_messages 添加 sort_order 列（用于压缩 marker 排序）
     _safe_add_column(cursor, "agent_chat_messages", "sort_order", "INTEGER NOT NULL DEFAULT 0")
@@ -965,6 +967,59 @@ def save_api_call_cost(
         f"model={model_name}, index={api_call_index}, total=¥{total_cost:.6f}"
     )
     return cost_id
+
+
+def save_conversation_context_snapshot(
+    conversation_id: int,
+    context_breakdown: Optional[dict] = None,
+    tool_results: Optional[list] = None,
+) -> None:
+    """Persist the latest context breakdown and per-turn tool results for a conversation."""
+    payload = {
+        "context_breakdown": context_breakdown or {},
+        "tool_results": tool_results if isinstance(tool_results, list) else [],
+    }
+    conn = _connect()
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            "UPDATE agent_chat_conversations SET context_snapshot = ? WHERE id = ?",
+            (json.dumps(payload, ensure_ascii=False), conversation_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_conversation_context_snapshot(conversation_id: int) -> Optional[dict]:
+    """Read the persisted context breakdown and tool results for a conversation."""
+    conn = _connect()
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT context_snapshot FROM agent_chat_conversations WHERE id = ?",
+            (conversation_id,),
+        )
+        row = cursor.fetchone()
+    finally:
+        conn.close()
+    if not row or not row[0]:
+        return None
+    try:
+        data = json.loads(row[0])
+        return data if isinstance(data, dict) else None
+    except (ValueError, TypeError):
+        return None
+
+
+def update_conversation_context_messages(conversation_id: int, messages_tokens: int) -> None:
+    """Update the persisted messages token share after compaction and clear turn tool results."""
+    snap = get_conversation_context_snapshot(conversation_id) or {}
+    breakdown = snap.get("context_breakdown")
+    if not isinstance(breakdown, dict):
+        breakdown = {}
+    breakdown["messages"] = max(0, int(messages_tokens or 0))
+    save_conversation_context_snapshot(conversation_id, breakdown, [])
 
 
 def get_conversation_cost_summary(
