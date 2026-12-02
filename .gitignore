@@ -79,6 +79,7 @@ gateway/err.txt
 /.claude/
 /brag-output/
 /brag-output-*/
+/knowledgesource/
 
 # ---------- Code-animation style pack (local assets) ----------
 # 341 styles + 193 stills + offline picker, roughly 15 MB of third-party
