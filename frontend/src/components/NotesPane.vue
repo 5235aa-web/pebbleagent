@@ -1,5 +1,5 @@
 <template>
-  <div class="dr-pane notes-pane" data-pane="notes" data-live="1">
+  <div ref="paneEl" class="dr-pane notes-pane" data-pane="notes" data-live="1">
     <!-- 01. Quick Notes -->
     <section class="nt-sec">
       <div class="nt-head">
@@ -65,39 +65,32 @@
           <span class="nt-name">user note</span>
         </div>
         <div class="nt-head-right">
-          <span class="nt-scope">sent every turn</span>
+          <span v-if="userSavedFlash" class="nt-saved">Saved ✓</span>
           <button
-            v-if="!editing"
+            v-else-if="userDirty"
             type="button"
-            class="nt-action-link"
-            @click="startUserEdit"
-          >Edit</button>
+            class="nt-action-link accent"
+            @mousedown.prevent="commitUserEdit(true)"
+          >Save</button>
+          <span class="nt-scope">sent every turn</span>
         </div>
       </div>
 
-      <div class="nt-margin" :class="{ active: Boolean(notes.usernote), editing }">
-        <div
-          v-if="!editing"
-          class="nt-user-text"
-          :class="{ empty: !notes.usernote }"
-          @click="startUserEdit"
-        >{{ notes.usernote || 'No user note yet.' }}</div>
-        <template v-else>
-          <textarea
-            id="userNoteEditor"
-            class="nt-inline-ta"
-            rows="4"
-            v-model="usernoteDraft"
-            placeholder="Standing instruction prepended to every turn…"
-            @keydown.meta.enter.prevent="commitUserEdit"
-            @keydown.ctrl.enter.prevent="commitUserEdit"
-            @keydown.esc.prevent="cancelUserEdit"
-          ></textarea>
-          <div class="nt-edit-bar">
-            <button type="button" class="nt-btn-ghost" @click="cancelUserEdit">Cancel</button>
-            <button type="button" class="nt-btn-primary" @click="commitUserEdit">Save</button>
-          </div>
-        </template>
+      <div class="nt-margin" :class="{ active: Boolean(userDraft.trim()) }">
+        <textarea
+          id="userNoteEditor"
+          ref="userNoteEl"
+          class="nt-live-ta nt-user-ta"
+          rows="1"
+          :value="userDraft"
+          placeholder="No user note yet…"
+          @focus="onUserFocus"
+          @input="onUserInput"
+          @blur="onUserBlur"
+          @keydown.meta.enter.prevent="commitUserEdit(true)"
+          @keydown.ctrl.enter.prevent="commitUserEdit(true)"
+          @keydown.esc.prevent="cancelUserEdit"
+        ></textarea>
       </div>
     </section>
 
@@ -116,18 +109,23 @@
           v-for="e in notes.notebook"
           :key="e.id"
           class="nt-entry"
-          :class="{ editing: editingId === e.id }"
         >
           <div class="nt-emeta">
             <time class="nt-etime">{{ e.time }}</time>
-            <div v-if="editingId !== e.id" class="nt-etools">
-              <button type="button" class="nt-ic" @click="startEdit(e)" aria-label="Edit entry">
-                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M12 20h9" />
-                  <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z" />
-                </svg>
-              </button>
-              <button type="button" class="nt-ic del" @click="removeNotebookEntry(e.id)" aria-label="Delete entry">
+            <div class="nt-etools" :class="{ visible: isEntryDirty(e) || savedEntryId === e.id }">
+              <span v-if="savedEntryId === e.id" class="nt-saved">Saved ✓</span>
+              <button
+                v-else-if="isEntryDirty(e)"
+                type="button"
+                class="nt-action-link accent"
+                @mousedown.prevent="commitEntry(e.id, true)"
+              >Save</button>
+              <button
+                type="button"
+                class="nt-ic del"
+                aria-label="Delete entry"
+                @mousedown.prevent="removeEntry(e.id)"
+              >
                 <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
                   <line x1="18" y1="6" x2="6" y2="18" />
                   <line x1="6" y1="6" x2="18" y2="18" />
@@ -136,23 +134,19 @@
             </div>
           </div>
 
-          <p v-if="editingId !== e.id" class="nt-etext">{{ e.text }}</p>
-          <template v-else>
-            <textarea
-              id="pnbEditor"
-              class="nt-inline-ta"
-              rows="4"
-              v-model="editDraft"
-              placeholder="Write it down while it is still fresh…"
-              @keydown.meta.enter.prevent="commitEdit"
-              @keydown.ctrl.enter.prevent="commitEdit"
-              @keydown.esc.prevent="cancelEdit"
-            ></textarea>
-            <div class="nt-edit-bar">
-              <button type="button" class="nt-btn-ghost" @click="cancelEdit">Cancel</button>
-              <button type="button" class="nt-btn-primary" @click="commitEdit">Save</button>
-            </div>
-          </template>
+          <textarea
+            :ref="el => setEntryRef(e.id, el)"
+            class="nt-live-ta"
+            rows="1"
+            :value="entryDraft(e)"
+            placeholder="Write a thought…"
+            @focus="focusedEntryId = e.id"
+            @input="onEntryInput(e.id, $event)"
+            @blur="onEntryBlur(e.id)"
+            @keydown.meta.enter.prevent="commitEntry(e.id, true)"
+            @keydown.ctrl.enter.prevent="commitEntry(e.id, true)"
+            @keydown.esc.prevent="cancelEntry(e.id)"
+          ></textarea>
         </article>
       </div>
       <div v-else class="nt-empty">
@@ -163,7 +157,7 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, type ComponentPublicInstance } from 'vue'
 import { notes, type NotebookEntry } from '../data/panels'
 import {
   addNotebookEntry,
@@ -176,13 +170,86 @@ import {
 } from '../data/wire'
 
 const draft = ref('')
-const editing = ref(false)
-const usernoteDraft = ref('')
-
-const editingId = ref('')
-const editDraft = ref('')
 const flashIdx = ref(-1)
 let flashTimer: number | null = null
+
+const paneEl = ref<HTMLElement | null>(null)
+let resizeObserver: ResizeObserver | null = null
+
+/* ---- user note (always inline, auto-height, saves on blur / Ctrl+Enter) ---- */
+const userNoteEl = ref<HTMLTextAreaElement | null>(null)
+const userDraft = ref(notes.usernote)
+const userFocused = ref(false)
+const userSavedFlash = ref(false)
+let userSavedTimer: number | null = null
+const userDirty = computed(() => userDraft.value.trim() !== notes.usernote)
+
+/* ---- personal notebook (always inline, auto-height, saves on blur / Ctrl+Enter) ---- */
+const entryDrafts = reactive<Record<string, string>>({})
+const entryRefs = new Map<string, HTMLTextAreaElement>()
+const focusedEntryId = ref('')
+const savedEntryId = ref('')
+let entrySavedTimer: number | null = null
+
+function resizeEl(el: HTMLTextAreaElement | null): void {
+  if (!el || el.clientWidth === 0) return
+  const scroller = el.closest('.dr-content') as HTMLElement | null
+  const prevTop = scroller ? scroller.scrollTop : 0
+  el.style.height = 'auto'
+  el.style.height = `${Math.max(el.scrollHeight, 20)}px`
+  if (scroller && scroller.scrollTop !== prevTop) scroller.scrollTop = prevTop
+}
+
+function resizeAll(): void {
+  resizeEl(userNoteEl.value)
+  for (const el of entryRefs.values()) resizeEl(el)
+}
+
+function setEntryRef(id: string, raw: Element | ComponentPublicInstance | null): void {
+  const el = raw instanceof HTMLTextAreaElement ? raw : null
+  if (el) {
+    entryRefs.set(id, el)
+    void nextTick(() => resizeEl(el))
+  } else {
+    entryRefs.delete(id)
+  }
+}
+
+watch(
+  () => notes.usernote,
+  val => {
+    if (!userFocused.value) {
+      userDraft.value = val
+      void nextTick(() => resizeEl(userNoteEl.value))
+    }
+  }
+)
+
+watch(
+  () => notes.notebook.map(e => `${e.id}\0${e.text}`),
+  () => {
+    const alive = new Set<string>()
+    for (const e of notes.notebook) {
+      alive.add(e.id)
+      if (focusedEntryId.value !== e.id) {
+        entryDrafts[e.id] = e.text
+      }
+    }
+    for (const id of Object.keys(entryDrafts)) {
+      if (!alive.has(id)) delete entryDrafts[id]
+    }
+    void nextTick(resizeAll)
+  },
+  { immediate: true }
+)
+
+onMounted(() => {
+  void nextTick(resizeAll)
+  if (paneEl.value && typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => resizeAll())
+    resizeObserver.observe(paneEl.value)
+  }
+})
 
 /** A note is a fragment, not a message: clicking one drops it into the composer
     and the reader decides when it is ready to send. */
@@ -203,68 +270,147 @@ function save(): void {
   draft.value = ''
 }
 
-function startUserEdit(): void {
-  usernoteDraft.value = notes.usernote
-  editing.value = true
-  void nextTick(() => {
-    const ta = document.getElementById('userNoteEditor') as HTMLTextAreaElement | null
-    if (!ta) return
-    ta.focus()
-    ta.setSelectionRange(ta.value.length, ta.value.length)
-  })
+function flashUserSaved(): void {
+  userSavedFlash.value = true
+  if (userSavedTimer !== null) window.clearTimeout(userSavedTimer)
+  userSavedTimer = window.setTimeout(() => {
+    userSavedFlash.value = false
+    userSavedTimer = null
+  }, 1500)
 }
 
-function commitUserEdit(): void {
-  saveUsernote(usernoteDraft.value.trim())
-  editing.value = false
+function onUserFocus(): void {
+  userFocused.value = true
+}
+
+function onUserInput(ev: Event): void {
+  const el = ev.target as HTMLTextAreaElement
+  userDraft.value = el.value
+  resizeEl(el)
+}
+
+function commitUserEdit(blurAfter = false): void {
+  const next = userDraft.value.trim()
+  if (next !== notes.usernote) {
+    saveUsernote(next)
+    userDraft.value = next
+    flashUserSaved()
+    void nextTick(() => resizeEl(userNoteEl.value))
+  } else {
+    userDraft.value = notes.usernote
+  }
+  if (blurAfter) userNoteEl.value?.blur()
+}
+
+function onUserBlur(): void {
+  userFocused.value = false
+  commitUserEdit(false)
 }
 
 function cancelUserEdit(): void {
-  editing.value = false
+  userDraft.value = notes.usernote
+  void nextTick(() => resizeEl(userNoteEl.value))
+  userNoteEl.value?.blur()
 }
 
 /* ---- personal notebook ---- */
 
-function focusEditor(): void {
-  void nextTick(() => {
-    const ta = document.getElementById('pnbEditor') as HTMLTextAreaElement | null
-    if (!ta) return
-    ta.focus()
-    ta.setSelectionRange(ta.value.length, ta.value.length)
-  })
+function entryDraft(e: NotebookEntry): string {
+  return e.id in entryDrafts ? entryDrafts[e.id] : e.text
+}
+
+function isEntryDirty(e: NotebookEntry): boolean {
+  const cur = entryDraft(e).trim()
+  return cur !== e.text.trim()
+}
+
+function flashEntrySaved(id: string): void {
+  savedEntryId.value = id
+  if (entrySavedTimer !== null) window.clearTimeout(entrySavedTimer)
+  entrySavedTimer = window.setTimeout(() => {
+    if (savedEntryId.value === id) savedEntryId.value = ''
+    entrySavedTimer = null
+  }, 1500)
 }
 
 function addThought(): void {
-  editingId.value = addNotebookEntry()
-  editDraft.value = ''
-  focusEditor()
+  const id = addNotebookEntry()
+  entryDrafts[id] = ''
+  focusedEntryId.value = id
+  void nextTick(() => {
+    const el = entryRefs.get(id)
+    if (!el) return
+    resizeEl(el)
+    el.focus()
+  })
 }
 
-function startEdit(entry: NotebookEntry): void {
-  editingId.value = entry.id
-  editDraft.value = entry.text
-  focusEditor()
+function onEntryInput(id: string, ev: Event): void {
+  const el = ev.target as HTMLTextAreaElement
+  entryDrafts[id] = el.value
+  resizeEl(el)
 }
 
-function commitEdit(): void {
-  const id = editingId.value
-  if (!id) return
-  saveNotebookEntry(id, editDraft.value)
-  editingId.value = ''
-  editDraft.value = ''
-}
-
-function cancelEdit(): void {
-  const id = editingId.value
-  if (!id) return
+function commitEntry(id: string, blurAfter = false): void {
   const entry = notes.notebook.find(e => e.id === id)
-  if (entry && !entry.text) removeNotebookEntry(id)
-  editingId.value = ''
-  editDraft.value = ''
+  if (!entry) return
+  const raw = id in entryDrafts ? entryDrafts[id] : entry.text
+  const trimmed = raw.trim()
+  if (!trimmed) {
+    if (focusedEntryId.value === id) focusedEntryId.value = ''
+    delete entryDrafts[id]
+    saveNotebookEntry(id, '')
+    return
+  }
+  if (trimmed !== entry.text.trim()) {
+    saveNotebookEntry(id, trimmed)
+    entryDrafts[id] = trimmed
+    flashEntrySaved(id)
+    void nextTick(() => resizeEl(entryRefs.get(id) ?? null))
+  } else {
+    entryDrafts[id] = entry.text
+  }
+  if (blurAfter) entryRefs.get(id)?.blur()
+}
+
+function onEntryBlur(id: string): void {
+  if (focusedEntryId.value === id) focusedEntryId.value = ''
+  commitEntry(id, false)
+}
+
+function cancelEntry(id: string): void {
+  const entry = notes.notebook.find(e => e.id === id)
+  if (!entry) return
+  if (!entry.text.trim()) {
+    if (focusedEntryId.value === id) focusedEntryId.value = ''
+    delete entryDrafts[id]
+    removeNotebookEntry(id)
+    return
+  }
+  entryDrafts[id] = entry.text
+  void nextTick(() => resizeEl(entryRefs.get(id) ?? null))
+  entryRefs.get(id)?.blur()
+}
+
+function removeEntry(id: string): void {
+  if (focusedEntryId.value === id) focusedEntryId.value = ''
+  if (savedEntryId.value === id) savedEntryId.value = ''
+  delete entryDrafts[id]
+  removeNotebookEntry(id)
 }
 
 onBeforeUnmount(() => {
+  if (userDirty.value) saveUsernote(userDraft.value.trim())
+  for (const e of [...notes.notebook]) {
+    if (isEntryDirty(e)) saveNotebookEntry(e.id, entryDraft(e))
+  }
+  if (resizeObserver) {
+    resizeObserver.disconnect()
+    resizeObserver = null
+  }
   if (flashTimer !== null) window.clearTimeout(flashTimer)
+  if (userSavedTimer !== null) window.clearTimeout(userSavedTimer)
+  if (entrySavedTimer !== null) window.clearTimeout(entrySavedTimer)
 })
 </script>
 
@@ -346,6 +492,19 @@ onBeforeUnmount(() => {
 .nt-action-link:hover {
   color: var(--ink);
   background: var(--surface-2);
+}
+.nt-action-link.accent {
+  color: var(--accent);
+  font-weight: 600;
+}
+.nt-action-link.accent:hover {
+  background: var(--accent-soft-2);
+}
+
+.nt-saved {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--ok);
 }
 
 /* ============================================================
@@ -500,72 +659,38 @@ onBeforeUnmount(() => {
 .nt-margin.active {
   border-left-color: color-mix(in srgb, var(--accent) 40%, transparent);
 }
-.nt-margin.editing {
+.nt-margin:focus-within {
   border-left-color: var(--accent);
 }
 
-.nt-user-text {
-  font-size: 12px;
-  line-height: 1.65;
-  color: var(--ink-2);
-  white-space: pre-wrap;
-  word-break: break-word;
-  cursor: text;
-}
-.nt-user-text.empty {
-  color: var(--faint);
-  font-style: italic;
-}
-
-.nt-inline-ta {
+.nt-live-ta {
+  display: block;
   width: 100%;
+  box-sizing: border-box;
   background: none;
   border: 0;
-  padding: 2px 0;
+  padding: 0;
+  margin: 0;
   outline: none;
   resize: none;
+  overflow: hidden;
   font: inherit;
   font-size: 12px;
   line-height: 1.65;
   color: var(--ink);
+  word-break: break-word;
 }
-.nt-inline-ta::placeholder { color: var(--faint); }
-
-.nt-edit-bar {
-  margin-top: 7px;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
+.nt-live-ta::placeholder {
+  color: var(--faint);
+  font-style: italic;
 }
 
-.nt-btn-ghost {
-  background: none;
-  border: 0;
-  font-family: var(--font-sans);
-  font-size: 10.5px;
-  color: var(--muted);
-  padding: 3px 9px;
-  border-radius: 999px;
-  cursor: pointer;
+.nt-user-ta {
+  color: var(--ink-2);
 }
-.nt-btn-ghost:hover {
+.nt-user-ta:focus {
   color: var(--ink);
-  background: var(--surface-2);
 }
-
-.nt-btn-primary {
-  border: 0;
-  font-family: var(--font-sans);
-  font-size: 10.5px;
-  font-weight: 500;
-  padding: 3.5px 12px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: var(--accent-ink);
-  cursor: pointer;
-}
-.nt-btn-primary:hover { filter: brightness(1.06); }
 
 /* ============================================================
    03. PERSONAL NOTEBOOK — Ink Timeline
@@ -608,7 +733,7 @@ onBeforeUnmount(() => {
 }
 .nt-entry + .nt-entry::before { top: 17px; }
 .nt-entry:hover::before,
-.nt-entry.editing::before {
+.nt-entry:focus-within::before {
   border-color: var(--accent);
   background: var(--accent);
   transform: scale(1.15);
@@ -633,11 +758,13 @@ onBeforeUnmount(() => {
 .nt-etools {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   opacity: 0;
   transition: opacity .15s var(--ease);
 }
-.nt-entry:hover .nt-etools { opacity: 1; }
+.nt-entry:hover .nt-etools,
+.nt-entry:focus-within .nt-etools,
+.nt-etools.visible { opacity: 1; }
 
 .nt-ic {
   width: 20px;
@@ -658,15 +785,6 @@ onBeforeUnmount(() => {
 .nt-ic.del:hover {
   color: var(--err);
   background: var(--err-soft);
-}
-
-.nt-etext {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.65;
-  color: var(--ink);
-  white-space: pre-wrap;
-  word-break: break-word;
 }
 
 .nt-empty {

@@ -7,6 +7,11 @@ which is what the in-app update sheet shows before installing. Add the section
 before running `npm run release`; the release stops if it is missing, because a
 feed with empty notes tells the user nothing.
 
+## 1.5.0
+
+- Fixed a rare timeout when permission approvals are answered immediately during automated or CLI runs.
+- Enabled direct in-place editing for **User Note** and **Personal Notebook** in the Notes panel, expanding smoothly to fit content and saving automatically when you click away.
+
 ## 1.4.9
 
 - Fixed an issue where the built-in browser drifted out of alignment when collapsing or expanding the right panel.

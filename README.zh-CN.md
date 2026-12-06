@@ -38,14 +38,15 @@
 
 ## 更新日志
 
-**当前版本：`v1.4.8`** — 完整发布说明请见 [CHANGELOG.md](CHANGELOG.md)。
+**当前版本：`v1.5.0`** — 完整发布说明请见 [CHANGELOG.md](CHANGELOG.md)。
 
-`v1.4.8` 修复了 **MCP 会话在桌面端重启后在侧边栏不可见的问题**（`cli/src/mcp.rs`）：当外部客户端调用 `pebble_run_task` 且未传入 `cwd` 时，不再误继承宿主程序的安装目录，而是通过 `project.list` 自动获取 Pebble 当前激活的工作区路径，使外部 Agent 发起的对话在重启后依然稳妥保留在当前项目列表中；同时更新了 Windows NSIS 安装与卸载钩子（`hooks.nsh`），在升级覆盖文件前先干净结束运行中的 `pebble.exe` 进程，避免占用锁导致写入失败。
+`v1.5.0` 为右侧 Notes 面板的 **User Note** 与 **Personal Notebook** 启用了无闪烁原位直接编辑（随文本内容自动撑高，点击外部即自动保存），并修复了自动化或命令行模式下快速审批权限时偶发超时的问题。
 
 <details>
-<summary>历史版本摘要（<code>v1.4.7</code>）</summary>
+<summary>历史版本摘要（<code>v1.4.9</code> &middot; <code>v1.4.8</code>）</summary>
 
-`v1.4.7` 为 MCP stdio 服务端启用了**默认单会话连续复用**（`cli/src/mcp.rs`、`cli/src/ops.rs`）：当外部 Agent 连续多轮调用 `pebble_run_task` 且省略 `session_id` 时，会自动续用当前活跃的 Pebble 会话（若原会话已删除或正忙则平滑回退新建），并提供 `new_session: true` 参数供确需隔离全新上下文或用户明确指定时使用；同时保持 CLI `pebble run` 默认每次独立隔离（传 `-s/--session` 续聊）。此外修复了 CI `ruff` 检查问题，并在 `tests/test_cli_e2e.py` 中增加了新克隆环境自动编译 `pebble.exe` 的逻辑。
+- **`v1.4.9`**：修复了收起右侧栏时内置浏览器窗口错位的问题，并恢复了边缘/角落拖拽缩放与更大尺寸上限；增大了命令输出抽屉高度并合并为单一滚动视图；精简了 Code Agent 的指令与内置工具，让编码过程更干净准确。
+- **`v1.4.8`**：修复了外部 MCP 会话未传 `cwd` 时重启后在侧边栏不可见的问题，并在 Windows 安装与卸载钩子中加入了升级前自动结束 `pebble.exe` 进程的处理。
 
 </details>
 

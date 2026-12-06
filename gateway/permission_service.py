@@ -82,6 +82,8 @@ class PermissionService:
         self._ws_connections: Set[Any] = set()
         # 等待决策的回调
         self._decision_futures: Dict[str, asyncio.Future] = {}
+        # process_decision 先于 wait_for_decision 到达时的决策缓存（防止跨线程竞态丢包）
+        self._early_decisions: Dict[str, PermissionDecision] = {}
         # 推送回调（替代原生 WebSocket 广播，用于 ws_server 集成）
         self._push_callbacks: List[Callable[[dict], Awaitable[None]]] = []
     
@@ -196,8 +198,12 @@ class PermissionService:
     
     async def wait_for_decision(self, request_id: str, timeout: int = 120) -> Optional[PermissionDecision]:
         """等待用户决策，超时自动拒绝"""
+        early = self._early_decisions.pop(request_id, None)
+        if early is not None:
+            return early
+
         # 创建未来用于接收决策
-        future = asyncio.get_event_loop().create_future()
+        future = asyncio.get_running_loop().create_future()
         self._decision_futures[request_id] = future
         
         try:
@@ -206,9 +212,11 @@ class PermissionService:
             return decision
         except asyncio.TimeoutError:
             logger.warning(f"Permission request {request_id} timed out")
+            self._pending_requests.pop(request_id, None)
             return PermissionDecision(request_id=request_id, approved=False, remember_minutes=0)
         finally:
             self._decision_futures.pop(request_id, None)
+            self._early_decisions.pop(request_id, None)
     
     async def process_decision(self, request_id: str, approved: bool, remember_minutes: int = 0):
         """处理用户决策"""
@@ -230,14 +238,19 @@ class PermissionService:
             self._trusted_sessions[key] = expiration
             logger.info(f"Session {request.session_id} trusted for {request.permission_type.value} ({'session' if expiration is None else f'{remember_minutes} minutes'})")
         
-        # 通知等待者
-        if request_id in self._decision_futures:
-            decision = PermissionDecision(
-                request_id=request_id,
-                approved=approved,
-                remember_minutes=remember_minutes
-            )
-            self._decision_futures[request_id].set_result(decision)
+        # 通知等待者（若 wait_for_decision 尚未注册，则先缓存结果）
+        decision = PermissionDecision(
+            request_id=request_id,
+            approved=approved,
+            remember_minutes=remember_minutes
+        )
+        fut = self._decision_futures.get(request_id)
+        if fut is not None and not fut.done():
+            fut.set_result(decision)
+        else:
+            if len(self._early_decisions) >= 256:
+                self._early_decisions.pop(next(iter(self._early_decisions)))
+            self._early_decisions[request_id] = decision
     
     def get_pending_requests(self) -> List[PermissionRequest]:
         """获取所有待处理请求"""

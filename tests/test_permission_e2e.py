@@ -4,6 +4,7 @@
 
 Run: python tests/test_permission_e2e.py   (exit 0 = pass)
 """
+import asyncio
 import json
 import os
 import sys
@@ -99,6 +100,19 @@ def main() -> int:
         saved = json.load(f)
     check("mode persisted", saved.get("mode") == "auto", str(saved.get("mode")))
     check("rules persisted", len(saved.get("deny", [])) == 2, str(saved))
+
+    from gateway.permission_service import PermissionService, PermissionType
+
+    async def _check_early_decision():
+        svc = PermissionService()
+        req = await svc.request_permission(
+            PermissionType.EXEC_COMMAND, "echo hi", "race test", session_id="s-race"
+        )
+        await svc.process_decision(req.request_id, approved=True, remember_minutes=-1)
+        dec = await svc.wait_for_decision(req.request_id, timeout=1)
+        return dec is not None and dec.approved is True
+
+    check("early decision before wait_for_decision not lost", asyncio.run(_check_early_decision()))
 
     print(f"\nRESULT: PASS={passed} FAIL={failed}")
     return 0 if failed == 0 else 1

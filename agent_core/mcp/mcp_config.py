@@ -44,7 +44,7 @@ logger = logging.getLogger(__name__)
 
 # ==================== 默认配置路径 ====================
 
-DEFAULT_USER_CONFIG_DIR = os.path.join(
+DEFAULT_USER_CONFIG_DIR = os.environ.get("PEBBLE_HOME") or os.path.join(
     os.environ.get("USERPROFILE", os.path.expanduser("~")),
     ".pebble"
 )

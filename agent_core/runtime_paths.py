@@ -204,7 +204,7 @@ def _looks_like_test_run() -> bool:
     if "pytest" in sys.modules:
         return True
 
-    argv = " ".join(sys.argv).lower()
+    argv = " ".join(str(x) for x in (getattr(sys, "argv", None) or ())).lower()
     if "unittest" in argv or "pytest" in argv:
         return True
 
