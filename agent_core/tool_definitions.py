@@ -126,7 +126,12 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": "edit_file",
-                "description": "编辑文件。支持三种模式（优先级从高到低）：\n1.【最推荐】搜索-替换块：提供 search_block 和 replace_block。search_block 包含要替换的代码片段及其上下文（前后各 1-3 行），引擎使用模糊匹配自动定位唯一位置。容忍缩进/空白差异，自动处理多候选歧义。类似主流 AI 编程工具的编辑方式，最健壮。\n2.【推荐】字符串匹配替换：提供 old_string 和 new_string，精确查找并替换文件中的文本片段。old_string 必须在文件中唯一出现（除非指定 replace_all=true）。\n3. 行号编辑：提供 operation 和 line_number，按行号进行插入/删除/替换。\n\n使用前必须先用 read_file 读取目标文件。search_block/old_string 必须从 read_file 返回的行号前缀后的实际文件内容中复制（保留精确的缩进和空格），不能包含行号前缀。\n\n优先创建新文件使用 write_file，本工具仅用于编辑已存在的文件。",
+                "description": (
+                    "编辑已存在的文件。支持两种模式（优先级从高到低）：\n"
+                    "1.【最推荐】搜索-替换块（search_block + replace_block）：提供代码片段及前后各 1-3 行上下文，引擎使用模糊匹配自动定位唯一位置，容忍缩进/空白差异。\n"
+                    "2.【推荐】字符串匹配（old_string + new_string）：精确查找并替换文本，old_string 必须在文件中唯一出现（或设 replace_all=true）。\n\n"
+                    "使用前必须先用 read_file 读取目标文件，且代码须从行号前缀后的实际内容复制（不含行号前缀）。新建文件请用 write_file。"
+                ),
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -136,41 +141,24 @@ def get_tools_definition() -> List[Dict[str, Any]]:
                         },
                         "search_block": {
                             "type": "string",
-                            "description": "【搜索-替换块模式 — 最推荐】要替换的代码片段及其上下文（建议包含前后各 1-3 行）。引擎使用模糊匹配自动定位，容忍缩进/空白差异。必须提供足够上下文以确保唯一匹配。"
+                            "description": "待替换代码片段及上下文（建议前后各 1-3 行，确保唯一匹配）"
                         },
                         "replace_block": {
                             "type": "string",
-                            "description": "【搜索-替换块模式 — 最推荐】替换后的新代码片段。保持与 search_block 相同的缩进结构。删除内容时传空字符串或仅保留上下文行。"
+                            "description": "替换后的新代码片段（保持相同缩进；删除时传空字符串或仅留上下文）"
                         },
                         "old_string": {
                             "type": "string",
-                            "description": "【字符串匹配模式 — 推荐】要替换的旧文本片段。必须从文件中精确复制（含缩进、空格、换行）。必须在文件中唯一出现，否则编辑会失败。如果多处出现，请提供更多上下文行使其唯一，或使用 replace_all=true。"
+                            "description": "精确待替换旧文本（须在文件中唯一，否则提供更多上下文或设 replace_all=true）"
                         },
                         "new_string": {
                             "type": "string",
-                            "description": "【字符串匹配模式 — 推荐】替换后的新文本片段。删除内容时传空字符串。"
+                            "description": "替换后的新文本（删除时传空字符串）"
                         },
                         "replace_all": {
                             "type": "boolean",
-                            "description": "是否替换文件中所有匹配 old_string 的位置。默认 false（要求唯一匹配）。设为 true 可用于重命名变量等批量替换。",
+                            "description": "是否替换文件中所有匹配的 old_string（默认 false）",
                             "default": False
-                        },
-                        "operation": {
-                            "type": "string",
-                            "description": "【行号模式 — 备用】操作类型。字符串匹配模式下不需要此参数。",
-                            "enum": ["insert", "delete", "replace"]
-                        },
-                        "line_number": {
-                            "type": "integer",
-                            "description": "【行号模式 — 备用】行号（从1开始）。字符串匹配模式下不需要此参数。"
-                        },
-                        "content": {
-                            "type": "string",
-                            "description": "【行号模式 — 备用】插入/替换的内容。字符串匹配模式下使用 new_string。"
-                        },
-                        "end_line": {
-                            "type": "integer",
-                            "description": "【行号模式 — 备用】结束行号（用于范围删除/替换）。"
                         }
                     },
                     "required": ["file_path"]
@@ -220,51 +208,29 @@ def get_tools_definition() -> List[Dict[str, Any]]:
                 }
             }
         },
-        # ==================== 目录操作 ====================
-        {
-            "type": "function",
-            "function": {
-                "name": "get_file_info",
-                "description": "获取文件或目录的详细信息。",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "path": {
-                            "type": "string",
-                            "description": "文件或目录路径"
-                        }
-                    },
-                    "required": ["path"]
-                }
-            }
-        },
         # ==================== 搜索 ====================
         {
             "type": "function",
             "function": {
                 "name": "grep",
                 "description": (
-                    "搜索文件内容（基于 ripgrep，不可用时自动回退到 Python 搜索）。只读操作，可并发执行。\n"
-                    "关键行为：\n"
-                    "- 默认启用 smart-case（全小写模式自动忽略大小写，含大写字母则区分大小写）；传 -i=true 可强制忽略大小写。\n"
-                    "- 搜索包含 () [] . $ \\ 等字符的代码片段时传 fixed_strings=true（等价 rg -F），避免被解析为正则。\n"
-                    "- 默认遵循 .gitignore 并跳过隐藏目录；需搜索 .github/.pebble 等隐藏文件或被忽略目录时传 include_hidden=true / no_ignore=true（显式指向具体文件或隐藏目录时也会自动包含）。\n"
-                    "- glob 支持 *.py、*.{ts,vue} 及逗号分隔 *.ts,*.vue。"
+                    "搜索文件内容（基于 ripgrep，不可用时回退 Python）。只读操作，可并发执行。"
+                    "默认启用 smart-case、遵循 .gitignore 并跳过隐藏目录（显式指定目标文件或隐藏目录时自动包含）。"
                 ),
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "pattern": {
                             "type": "string",
-                            "description": "搜索模式（默认正则表达式；按字面字符串搜索代码片段时请设 fixed_strings=true）"
+                            "description": "搜索模式（默认正则；含 () [] . $ \\ 等字面符号时设 fixed_strings=true）"
                         },
                         "path": {
                             "type": "string",
-                            "description": "搜索文件或目录路径（省略则搜索当前项目根目录）"
+                            "description": "搜索文件或目录路径（默认项目根目录）"
                         },
                         "glob": {
                             "type": "string",
-                            "description": "文件过滤模式（如 *.py、src/**/*.ts、*.{ts,vue} 或逗号分隔 *.ts,*.vue）"
+                            "description": "文件过滤模式（如 *.py、src/**/*.ts、*.{ts,vue} 或 *.ts,*.vue）"
                         },
                         "output_mode": {
                             "type": "string",
@@ -274,12 +240,12 @@ def get_tools_definition() -> List[Dict[str, Any]]:
                         },
                         "fixed_strings": {
                             "type": "boolean",
-                            "description": "按字面字符串精确匹配而非正则表达式（包含 () [] . $ \\ 等符号时建议 true）",
+                            "description": "按字面字符串精确匹配而非正则（等价 rg -F）",
                             "default": False
                         },
                         "-i": {
                             "type": "boolean",
-                            "description": "强制忽略大小写（默认 false 时仍启用 smart-case：全小写搜索自动忽略大小写）",
+                            "description": "强制忽略大小写（默认 false 时使用 smart-case）",
                             "default": False
                         },
                         "-n": {
@@ -289,38 +255,38 @@ def get_tools_definition() -> List[Dict[str, Any]]:
                         },
                         "-A": {
                             "type": "integer",
-                            "description": "显示匹配后的行数"
+                            "description": "显示匹配后行数"
                         },
                         "-B": {
                             "type": "integer",
-                            "description": "显示匹配前的行数"
+                            "description": "显示匹配前行数"
                         },
                         "-C": {
                             "type": "integer",
-                            "description": "显示匹配前后的行数"
+                            "description": "显示匹配前后行数"
                         },
                         "type": {
                             "type": "string",
-                            "description": "文件类型（如 py、ts、js、vue、rust、md 等）"
+                            "description": "文件类型（如 py、ts、js、vue、rust、md）"
                         },
                         "include_hidden": {
                             "type": "boolean",
-                            "description": "是否搜索隐藏文件与目录（如 .github、.env）",
+                            "description": "搜索隐藏文件与目录（如 .github、.env）",
                             "default": False
                         },
                         "no_ignore": {
                             "type": "boolean",
-                            "description": "是否忽略 .gitignore/.ignore 规则",
+                            "description": "忽略 .gitignore/.ignore 规则",
                             "default": False
                         },
                         "multiline": {
                             "type": "boolean",
-                            "description": "启用跨行正则匹配",
+                            "description": "跨行正则匹配",
                             "default": False
                         },
                         "head_limit": {
                             "type": "integer",
-                            "description": "结果数量限制（0 表示不限制）",
+                            "description": "结果数量上限（0 表示不限制）",
                             "default": 250
                         }
                     },
@@ -440,7 +406,7 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": "fetch_url",
-                "description": "抓取网页内容。纯 HTTP 请求，不执行 JS；需要 JS 渲染或页面交互时改用 chrome_devtools MCP 的 navigate_page。",
+                "description": "抓取网页内容。纯 HTTP 请求，不执行 JS；需要 JS 渲染或页面交互时改用 browser(action=\"navigate\")。",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -496,18 +462,6 @@ def get_tools_definition() -> List[Dict[str, Any]]:
                 }
             }
         },
-        {
-            "type": "function",
-            "function": {
-                "name": "todo_read",
-                "description": "读取当前任务列表。只读操作，可以并发执行。",
-                "parameters": {
-                    "type": "object",
-                    "properties": {},
-                    "required": []
-                }
-            }
-        },
         # ==================== 用户交互 ====================
         {
             "type": "function",
@@ -551,7 +505,7 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": "powershell",
-                "description": "Run a PowerShell command and return its output; use it for Windows-native work and for officecli (add $env:LOCALAPPDATA\\OfficeCLI to PATH first). The whole output is read back into the context, so redirect anything over a few KB to a file and read it back with read_file or grep (command > log 2>&1). Avoid the more pager and findstr /C:. Keep timeout at 60000 ms (60 s) or less; for long jobs write a log file and poll it.",
+                "description": "Run a PowerShell command and return its output; use it for Windows-native work. The whole output is read back into the context, so redirect anything over a few KB to a file and read it back with read_file or grep (command > log 2>&1). Avoid the more pager and findstr /C:. Keep timeout at 60000 ms (60 s) or less; for long jobs write a log file and poll it.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -764,40 +718,6 @@ def get_tools_definition() -> List[Dict[str, Any]]:
                         }
                     },
                     "required": ["statement"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "experience_update",
-                "description": "Update an existing experience ledger entry and return a before/after comparison. Scope and project_id are fixed and cannot be changed. Deletion is not available through tools.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "id": {
-                            "type": "string",
-                            "description": "Experience entry id"
-                        },
-                        "statement": {
-                            "type": "string",
-                            "description": "New one-sentence conclusion, at most 120 characters"
-                        },
-                        "kind": {
-                            "type": "string",
-                            "enum": ["correction", "constraint", "preference", "pitfall", "recipe", "reference"],
-                            "description": "New entry kind"
-                        },
-                        "rationale": {
-                            "type": "string",
-                            "description": "New reason, one sentence, at most 200 characters"
-                        },
-                        "confidence": {
-                            "type": "number",
-                            "description": "New confidence between 0 and 1"
-                        }
-                    },
-                    "required": ["id"]
                 }
             }
         },

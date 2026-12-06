@@ -7,6 +7,13 @@ which is what the in-app update sheet shows before installing. Add the section
 before running `npm run release`; the release stops if it is missing, because a
 feed with empty notes tells the user nothing.
 
+## 1.4.9
+
+- Fixed an issue where the built-in browser drifted out of alignment when collapsing or expanding the right panel.
+- Fixed dragging to resize the built-in browser and increased its maximum size limits.
+- Made the command output drawer taller and merged the command and output into a single scrollable view.
+- Streamlined the Code Agent's instructions and built-in tools for cleaner, more accurate coding sessions.
+
 ## 1.4.8
 
 - Fixed MCP-initiated conversations disappearing from the desktop sidebar after restarting Pebble when the caller omits `cwd` (`cli/src/mcp.rs`, `tests/test_cli_e2e.py`): instead of inheriting the MCP host application's working directory (such as Antigravity's AppData install folder, which is not a registered Pebble workspace), `pebble_run_task` now resolves Pebble's active project via `project.list` (`resolve_active_gateway_project`) so MCP sessions stay filed under the active workspace and remain visible on restart.

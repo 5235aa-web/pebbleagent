@@ -319,31 +319,14 @@ class FileToolsMixin:
             return f"Error: {str(e)}"
 
 
-    async def _tool_edit_file(self, file_path: str, operation: str = "", line_number: int = None,
-                               content: str = None, end_line: int = None,
-                               old_string: str = "", new_string: str = "", 
-                               replace_all: bool = False,
-                               search_block: str = "", replace_block: str = "") -> str:
+    async def _tool_edit_file(self, file_path: str,
+                              old_string: str = "", new_string: str = "",
+                              replace_all: bool = False,
+                              search_block: str = "", replace_block: str = "") -> str:
         """
-        编辑文件
-        
-        支持三种模式（优先级从高到低）：
-        1.【最推荐】搜索-替换块（search_block + replace_block）
-           - 带上下文的搜索块，模糊唯一匹配
-           - 容忍缩进/空白差异，自动处理多候选歧义
-           - 类似主流 AI 编程工具的编辑方式
-        
-        2.【推荐】字符串匹配替换（old_string + new_string）
-           - 在文件中精确查找 old_string 并替换为 new_string
-           - 不依赖行号，不受前面编辑操作影响
-           - old_string 必须唯一匹配（除非 replace_all=true）
-           - old_string 必须从 read_file 返回的内容中精确复制
-        
-        3.【备用】行号编辑（operation + line_number）
-           - 按行号进行插入、删除、替换
-           - 向后兼容原有行为
-        
-        优先级：search_block > old_string > operation
+        编辑已存在的文件，支持两种模式（优先级从高到低）：
+        1. 搜索-替换块（search_block + replace_block）
+        2. 字符串匹配替换（old_string + new_string）
         """
         if not file_path:
             return "Error: No file path provided"
@@ -378,71 +361,14 @@ class FileToolsMixin:
                 new_string=new_string,
                 replace_all=replace_all
             )
-        
-        # ================================================================
-        # 模式 3：行号编辑（回退，向后兼容）
-        # ================================================================
-        if not operation:
-            return (
-                "Error: 请提供 search_block（搜索-替换块，最推荐）、old_string（字符串匹配，推荐）或 operation（行号模式，备用）。\n\n"
-                "搜索-替换块模式示例（最推荐）:\n"
-                '  edit_file(file_path="x.py", search_block="def foo(x):\\n    return x + 1", replace_block="def foo(x):\\n    return x * 2")\n\n'
-                "字符串匹配模式示例:\n"
-                '  edit_file(file_path="x.py", old_string="def foo():\\n    pass", new_string="def foo():\\n    return 42")\n\n'
-                "行号模式示例:\n"
-                '  edit_file(file_path="x.py", operation="replace", line_number=10, content="new line")'
-            )
-        
-        try:
-            with open(resolved_path, 'r', encoding='utf-8') as f:
-                lines = f.readlines()
-            
-            if operation == "insert":
-                if line_number is None:
-                    return "Error: line_number required for insert"
-                if content is None:
-                    return "Error: content required for insert"
-                lines.insert(line_number - 1, content + '\n')
-                description = f"在第 {line_number} 行插入内容"
-            
-            elif operation == "delete":
-                if line_number is None:
-                    return "Error: line_number required for delete"
-                if end_line:
-                    del lines[line_number - 1:end_line]
-                    description = f"删除第 {line_number}-{end_line} 行"
-                else:
-                    deleted_content = lines[line_number - 1].rstrip('\n') if line_number - 1 < len(lines) else "(空)"
-                    del lines[line_number - 1]
-                    description = f"删除第 {line_number} 行（内容: {deleted_content[:80]}）"
-            
-            elif operation == "replace":
-                if line_number is None:
-                    return "Error: line_number required for replace"
-                if content is None:
-                    return "Error: content required for replace"
-                if end_line:
-                    lines[line_number - 1:end_line] = [content + '\n']
-                    description = f"替换第 {line_number}-{end_line} 行"
-                else:
-                    lines[line_number - 1] = content + '\n'
-            else:
-                return f"Error: Unknown operation '{operation}'"
-            
-            with open(resolved_path, 'w', encoding='utf-8') as f:
-                f.writelines(lines)
-            
-            rel_path = os.path.relpath(resolved_path, self._current_project_path) if os.path.isabs(resolved_path) else resolved_path
-            result = f"Success: {description} — {rel_path}"
-            lsp_report = await self._lsp_diagnostics_after_write(resolved_path)
-            return result + lsp_report
-        
-        except FileNotFoundError:
-            return f"Error: File not found: {resolved_path}"
-        except PermissionError:
-            return f"Error: Permission denied: {resolved_path}"
-        except Exception as e:
-            return f"Error: {str(e)}"
+
+        return (
+            "Error: 请提供 search_block（搜索-替换块，最推荐）或 old_string（字符串匹配，推荐）。\n\n"
+            "搜索-替换块模式示例:\n"
+            '  edit_file(file_path="x.py", search_block="def foo(x):\\n    return x + 1", replace_block="def foo(x):\\n    return x * 2")\n\n'
+            "字符串匹配模式示例:\n"
+            '  edit_file(file_path="x.py", old_string="def foo():\\n    pass", new_string="def foo():\\n    return 42")'
+        )
 
 
     async def _tool_edit_file_by_string(
@@ -843,28 +769,6 @@ class FileToolsMixin:
             return f"Success: Moved from {resolved_source} to {resolved_destination}"
         except FileNotFoundError:
             return f"Error: Source not found: {resolved_source}"
-        except Exception as e:
-            return f"Error: {str(e)}"
-
-
-    async def _tool_get_file_info(self, path: str) -> str:
-        """获取文件信息"""
-        if not path:
-            return "Error: No path provided"
-        
-        resolved_path = self._resolve_path(path)
-        
-        try:
-            stat = os.stat(resolved_path)
-            return json.dumps({
-                "path": resolved_path,
-                "size": stat.st_size,
-                "modified": time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(stat.st_mtime)),
-                "created": time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(stat.st_ctime)),
-                "is_directory": os.path.isdir(resolved_path)
-            }, indent=2)
-        except FileNotFoundError:
-            return f"Error: Path not found: {resolved_path}"
         except Exception as e:
             return f"Error: {str(e)}"
 

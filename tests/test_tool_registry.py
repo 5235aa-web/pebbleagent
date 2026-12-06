@@ -35,11 +35,11 @@ def check(label, cond, detail=""):
 
 EXPECTED = {
     "execute_code", "powershell", "read_file", "write_file",
-    "edit_file", "delete_file", "move_file", "get_file_info",
+    "edit_file", "delete_file", "move_file",
     "grep", "glob", "ls", "git_status", "git_log", "git_diff",
     "browser", "fetch_url", "browser_download",
-    "todo_write", "todo_read", "clarify",
-    "experience_write", "experience_update", "list_skills", "load_skill",
+    "todo_write", "clarify",
+    "experience_write", "list_skills", "load_skill",
     "lsp",
 }
 

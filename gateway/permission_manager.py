@@ -93,10 +93,10 @@ class PermissionManager:
     # 只读工具（readonly 模式下放行）
     # 网络只读取回放行；browser_download 会落盘，仍按写操作拒绝
     READONLY_TOOLS = {
-        "read_file", "get_file_info", "ls",
+        "read_file", "ls",
         "grep", "glob",
         "git_status", "git_log", "git_diff",
-        "list_skills", "load_skill", "todo_read",
+        "list_skills", "load_skill",
         "fetch_url",
         "lsp",
     }
@@ -109,7 +109,7 @@ class PermissionManager:
 
     # 需要拦截敏感目标的读类工具（参数里带具体文件或目录路径）
     READ_TARGET_TOOLS = {
-        "read_file", "get_file_info", "ls",
+        "read_file", "ls",
         "grep", "glob", "lsp",
     }
 
@@ -121,10 +121,10 @@ class PermissionManager:
 
     # 默认放行的工具
     DEFAULT_ALLOW = [
-        "read_file", "get_file_info", "ls",
+        "read_file", "ls",
         "grep", "glob", "lsp",
         "git_status", "git_log", "git_diff",
-        "todo_read", "todo_write",
+        "todo_write",
         "list_skills", "load_skill",
         "clarify",
         "powershell:git *", "powershell:ls", "powershell:dir",
@@ -463,7 +463,6 @@ class PermissionManager:
 
         mapping = {
             "read_file": PermissionType.FILE_READ,
-            "get_file_info": PermissionType.FILE_READ,
             "ls": PermissionType.FILE_READ,
             "grep": PermissionType.FILE_READ,
             "glob": PermissionType.FILE_READ,

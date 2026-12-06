@@ -52,7 +52,6 @@ class ToolDefinition:
 READ_ONLY_TOOLS: Set[str] = {
     # 文件读取
     "read_file",
-    "get_file_info",
     
     # 目录列表
     "ls",
@@ -74,9 +73,6 @@ READ_ONLY_TOOLS: Set[str] = {
     
     # LSP 代码智能（只读）
     "lsp",
-    
-    # Todo 读取
-    "todo_read",
 }
 
 # 写操作工具列表 - 必须串行执行

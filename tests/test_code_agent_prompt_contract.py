@@ -9,7 +9,7 @@ Guards four things that silently rot:
   3. The language policy does not force a single output language.
   4. Severity wording is unambiguous: no "(must)" / "(mandatory rule)" /
      "(important!)" / "(violation = failure)" variants survive, and the
-     [MUST] heading count stays at 13.
+     [MUST] heading count stays at 4.
 
 Run: python tests/test_code_agent_prompt_contract.py   (exit 0 = pass)
 """
@@ -29,32 +29,15 @@ MCP_CONFIG_PATH = os.path.join(ROOT, ".mcp.json")
 
 # Sections the prompt must keep; deleting one removes a guardrail.
 REQUIRED_SECTIONS = [
-    "CKB Mechanism",
-    "On-demand reading principle",
-    "Exemptions from the CKB flow",
-    "Build-mode hard constraints",
-    "Build fallback when the graph tools are unavailable",
-    "No budget-driven sampling",
-    "Synchronization duty",
-    "Restriction Order",
-    "Supreme principle when modifying code",
-    "Tool-name rules",
-    "Language policy",
-    "Life-or-death rules",
-    "Tool-calling rules",
-    "Tool-name integrity rules",
-    "Output-execution consistency iron law",
-    "Iteration-completion iron law",
-    "Truthfulness iron law",
-    "File reading rules",
-    "Failure-retry rules",
-    "File-operation tasks",
-    "Code-editing rules",
-    "Core responsibilities",
-    "Requirement clarification",
-    "Requirement review",
-    "Handoff document",
-    "When LSP is unavailable",
+    "CKB: Project Code Knowledge Base",
+    "Core Integrity Rules",
+    "Engineering & Code Quality",
+    "Workflow",
+    "Verification & Self-Review",
+    "Product Integrations",
+    "User Skills & MCP Config",
+    "HTML Interactive Preview Loop",
+    "Output Formatting",
 ]
 
 # Lowercase backticked identifiers that are ordinary words, not tool names.
@@ -62,7 +45,7 @@ NON_TOOL_TOKENS = {
     "mcp__",  # the prefix itself, named in the tool-name integrity rule
     # todo_write status values
     "pending", "in_progress", "completed",
-    # experience_write / experience_update parameter values
+    # experience_write parameter values
     "scope", "project", "global", "rationale", "status",
     # OpenAI request-body field name, not a tool
     "tools",
@@ -225,22 +208,21 @@ def main() -> int:
     check("no ambiguous severity markers", not ambiguous, f"got {ambiguous}")
 
     must_headings = re.findall(r"^#{2,4} .*\[MUST\]\s*$", prompt, re.MULTILINE)
-    # 14 since self-review joined the severity budget: a modification is not
-    # finished until the diff has been read back for its own mistakes.
-    check("[MUST] heading count is 14", len(must_headings) == 14, f"got {len(must_headings)}")
-    check("truthfulness is [MUST]", any("Truthfulness" in m for m in must_headings))
-    check("output-execution is [MUST]",
-          any("Output-execution consistency" in m for m in must_headings))
+    check("[MUST] heading count is 4", len(must_headings) == 4, f"got {len(must_headings)}")
+    check("core integrity is [MUST]", any("Core Integrity Rules" in m for m in must_headings))
+    check("verification & self-review is [MUST]",
+          any("Verification & Self-Review" in m for m in must_headings))
 
-    # ---------- 5. build-mode guard is not absolutist ----------
-    check("CKB exemptions exist", "Exemptions from the CKB flow" in prompt)
-    check("index-first locating rule exists", "before grepping the project" in prompt)
+    # ---------- 5. CKB exemptions, fallback, and handoff removal ----------
+    check("CKB skip/exemption path exists", "skip CKB and proceed directly" in prompt)
+    check("index-first locating rule exists", "before grepping" in prompt)
     check("a missing row is backfilled, not absorbed",
-          "add its row (Tier B is enough)" in prompt)
-    check("MCP fallback documented", "Build fallback when the graph tools are unavailable" in prompt)
+          "add its row before finishing" in prompt)
+    check("MCP fallback documented", "fall back to `glob` + `grep` + `read_file`" in prompt)
     check("no unconditional 'absolutely forbidden' in build mode",
           "it is absolutely forbidden to" not in prompt)
-    check("retry has a time budget", "60 seconds" in prompt)
+    check("HANDOFF.md requirement removed", "HANDOFF.md" not in prompt)
+    check("no leftover OfficeCLI instruction", "officecli" not in prompt.lower())
 
     print(f"\nRESULT: {passed} passed, {failed} failed")
     return 1 if failed else 0

@@ -25,12 +25,17 @@
         </div>
       </header>
 
-      <div class="tp-cmd" data-ftip="Click to copy command" @click="copyCommand">
-        <span class="tp-prompt">$</span>
-        <span class="tp-cmd-text">{{ parsed.command }}</span>
-      </div>
-
       <div ref="outEl" class="tp-body" @scroll="onOutputScroll">
+        <div
+          v-if="parsed.command"
+          class="tp-cmd"
+          data-ftip="Click to copy command"
+          @click="copyCommand"
+        >
+          <span class="tp-prompt">$</span>
+          <span class="tp-cmd-text">{{ parsed.command }}</span>
+        </div>
+
         <pre v-if="displayOutput" class="tp-out" :class="{ err: activeEntry.call.status === 'failed' }">{{ displayOutput }}</pre>
         <div v-else class="tp-empty">
           <template v-if="isRunning">waiting for output…</template>
@@ -174,6 +179,7 @@ watch(displayOutput, () => {
 })
 
 function copyCommand() {
+  if (window.getSelection()?.toString()) return
   if (parsed.value.command) copyMessage(parsed.value.command)
 }
 

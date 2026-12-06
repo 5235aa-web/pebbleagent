@@ -6,9 +6,9 @@ const SIZE_STORAGE_KEY = 'pebble-orbit-browser-size'
 const DEFAULT_WIDTH = 560
 const DEFAULT_HEIGHT = 500
 const MIN_WIDTH = 360
-const MAX_WIDTH = 1100
+const MAX_WIDTH = 2200
 const MIN_HEIGHT = 280
-const MAX_HEIGHT = 820
+const MAX_HEIGHT = 1600
 
 export interface BrowserTabPayload {
   tabId: string

@@ -364,7 +364,6 @@ TOOL_PERMISSION_MAPPING: Dict[str, Tuple[str, Callable[[Dict[str, Any]], str], b
     "move_file": ("FILE_WRITE", lambda a: f"{a.get('source', '')} → {a.get('destination', '')}", True),
     
     # ==================== 目录操作（需要路径边界检查） ====================
-    "get_file_info": ("FILE_READ", lambda a: a.get("path", ""), True),
     "ls": ("FILE_READ", lambda a: a.get("path", ""), True),
     
     # ==================== 搜索（需要路径边界检查） ====================
@@ -414,11 +413,9 @@ TOOL_PERMISSION_MAPPING: Dict[str, Tuple[str, Callable[[Dict[str, Any]], str], b
     
     # ==================== Todo管理（无需权限检查） ====================
     "todo_write": ("", lambda a: "", False),
-    "todo_read": ("", lambda a: "", False),
 
     # ==================== 经验账本（无需权限检查） ====================
     "experience_write": ("", lambda a: "", False),
-    "experience_update": ("", lambda a: "", False),
     
     # ==================== LSP 代码智能（只读文件访问，需要路径边界检查） ====================
     "lsp": ("FILE_READ", lambda a: a.get("file_path", ""), True),

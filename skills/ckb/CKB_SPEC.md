@@ -33,7 +33,7 @@ The agent must run detection at the start of every conversation, right after rec
 
 **Read on demand (the v2.0 core rule)**: detection reads only the directory file (`content.md`), never the full chapters. During work, use the one-line summary in `content.md` (the parenthesised note) to locate the chapters relevant to the task and read only those. Read multiple chapters only when the task needs a global view (e.g. a full refactor or a project-wide audit).
 
-**⚠️ Tool constraint (important)**: never use glob to detect the knowledge base. In this environment glob under-reports directory-prefixed relative patterns (e.g. `knowledgesource/content.md`, `knowledgesource/*`) — measured: it returns zero results while the file exists, which falsely triggers an unnecessary build. Always probe with `read_file` or `get_file_info` (both verified reliable).
+**⚠️ Tool constraint (important)**: never use glob to detect the knowledge base. In this environment glob under-reports directory-prefixed relative patterns (e.g. `knowledgesource/content.md`, `knowledgesource/*`) — measured: it returns zero results while the file exists, which falsely triggers an unnecessary build. Always probe with `read_file` (verified reliable).
 
 ### 1.3 Legacy format compatibility (v1.x → v2.0)
 
@@ -359,7 +359,7 @@ Recompute the numbers whenever the chapter is edited; correct a stale declaratio
 |------|--------|---------|
 | Full index | mcp__codebase_memory__index_repository | - |
 | Architecture extraction | mcp__codebase_memory__get_architecture | list_directory, read_structure |
-| File enumeration | glob | list_directory, get_file_info |
+| File enumeration | glob | ls |
 | Relationship tracing | mcp__codebase_memory__trace_path | mcp__codebase_memory__search_knowledge base |
 | Sampling confirmation | read_file | lsp_document_symbol |
 | Generate knowledge base | write_file (per chapter + content.md) | - |

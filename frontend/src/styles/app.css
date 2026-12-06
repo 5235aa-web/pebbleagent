@@ -3587,7 +3587,8 @@ html {
   right: 34px;
   bottom: 102px;
   width: min(352px, calc(100% - 48px));
-  max-height: min(336px, 46vh);
+  height: calc(100% - 164px);
+  max-height: calc(100% - 164px);
   z-index: 26;
   display: flex;
   flex-direction: column;
@@ -3733,20 +3734,18 @@ html {
 }
 
 .tp-cmd {
-  flex: 0 0 auto;
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  padding: 7px 12px;
-  border-bottom: 1px solid var(--line-2);
+  padding: 3px 6px;
+  margin: -3px -6px 8px;
+  border-radius: 6px;
   font-family: var(--font-mono);
   font-size: 12px;
-  line-height: 1.5;
-  color: var(--ink-2);
-  max-height: 62px;
-  overflow-y: auto;
+  line-height: 1.55;
+  color: var(--ink);
   cursor: pointer;
-  scrollbar-width: thin;
+  transition: background .14s var(--ease);
 }
 
 .tp-cmd:hover {
@@ -3761,14 +3760,15 @@ html {
 
 .tp-cmd-text {
   white-space: pre-wrap;
-  word-break: break-all;
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .tp-body {
   flex: 1 1 auto;
   min-height: 92px;
   overflow: auto;
-  padding: 8px 12px 10px;
+  padding: 10px 12px 12px;
   overscroll-behavior: contain;
   scrollbar-width: thin;
 }

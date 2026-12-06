@@ -197,23 +197,12 @@ def main() -> int:
     check("tool write is recallable", any("searchable" in h.get("statement", "") for h in tool_hits), len(tool_hits))
     tool_id = tool_hits[0]["id"] if tool_hits else ""
 
-    updated = asyncio.run(executor._tool_experience_update(
-        tool_id, "Updated ledger statement text", "constraint", "", 0.9, ctx))
-    check("tool update returns comparison", "statement:" in updated and "->" in updated, updated)
-    after = get_ledger().get(tool_id)
-    check("tool update changes statement", after and after["statement"] == "Updated ledger statement text")
-    check("tool update changes kind", after and after["kind"] == "constraint")
-    check("tool update keeps scope", after and after["scope"] == "project")
-    check("tool update keeps project_id", after and after["project_id"] is not None)
-
-    other_ctx = SimpleNamespace(project_path=os.path.join(TMP, "project_other"), agent_name="code_agent")
-    cross = asyncio.run(executor._tool_experience_update(
-        tool_id, "should not apply", "", "", None, other_ctx))
-    check("tool update rejects other project", cross.startswith("Error: entry belongs to another project"), cross)
-
-    long_result = asyncio.run(executor._tool_experience_update(
-        tool_id, "x" * 121, "", "", None, ctx))
-    check("tool update rejects long statement", "120" in long_result, long_result)
+    after = get_ledger().update(
+        tool_id, statement="Updated ledger statement text", kind="constraint", confidence=0.9)
+    check("ledger update changes statement", after and after["statement"] == "Updated ledger statement text")
+    check("ledger update changes kind", after and after["kind"] == "constraint")
+    check("ledger update keeps scope", after and after["scope"] == "project")
+    check("ledger update keeps project_id", after and after["project_id"] is not None)
 
     shutil.rmtree(TMP, ignore_errors=True)
     print()

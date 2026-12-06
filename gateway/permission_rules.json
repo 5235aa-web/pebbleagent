@@ -2,7 +2,6 @@
   "mode": "manual",
   "allow": [
     "read_file",
-    "get_file_info",
     "ls",
     "grep",
     "glob",
@@ -10,7 +9,6 @@
     "git_status",
     "git_log",
     "git_diff",
-    "todo_read",
     "todo_write",
     "list_skills",
     "load_skill",

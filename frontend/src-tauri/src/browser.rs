@@ -297,10 +297,11 @@ fn apply_visibility_and_bounds(app: &AppHandle) -> Result<(), String> {
     for tab in &tabs {
         if let Some(wv) = app.get_webview(&tab.label) {
             if visible && tab.tab_id == active_id {
-                wv.set_position(LogicalPosition::new(x, y))
-                    .map_err(|e| e.to_string())?;
-                wv.set_size(LogicalSize::new(width.max(120.0), height.max(120.0)))
-                    .map_err(|e| e.to_string())?;
+                wv.set_bounds(tauri::Rect {
+                    position: LogicalPosition::new(x, y).into(),
+                    size: LogicalSize::new(width.max(120.0), height.max(120.0)).into(),
+                })
+                .map_err(|e| e.to_string())?;
                 wv.show().map_err(|e| e.to_string())?;
             } else {
                 let _ = wv.hide();
