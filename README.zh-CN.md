@@ -38,13 +38,14 @@
 
 ## 更新日志
 
-**当前版本：`v1.5.0`** — 完整发布说明请见 [CHANGELOG.md](CHANGELOG.md)。
+**当前版本：`v1.5.1`** — 完整发布说明请见 [CHANGELOG.md](CHANGELOG.md)。
 
-`v1.5.0` 为右侧 Notes 面板的 **User Note** 与 **Personal Notebook** 启用了无闪烁原位直接编辑（随文本内容自动撑高，点击外部即自动保存），并修复了自动化或命令行模式下快速审批权限时偶发超时的问题。
+`v1.5.1` 增强了与 OpenCode Go 及严格校验的 OpenAI Responses 网关的兼容性：确保实时对话与历史会话恢复中的空值、畸形及超长截断工具参数始终保持合法 JSON（修复 `arguments must be valid JSON` 400 报错）；修复 `effort_only` 模式下自动生成会话标题返回空内容的问题（首轮使用 `minimal` 推理强度并放宽回退 token 上限）；并新增 `delta.reasoning` 流式思考字段兼容，使相关网关返回的思考过程能在界面中正常显示。
 
 <details>
-<summary>历史版本摘要（<code>v1.4.9</code> &middot; <code>v1.4.8</code>）</summary>
+<summary>历史版本摘要（<code>v1.5.0</code> &middot; <code>v1.4.9</code> &middot; <code>v1.4.8</code>）</summary>
 
+- **`v1.5.0`**：为右侧 Notes 面板的 **User Note** 与 **Personal Notebook** 启用了无闪烁原位直接编辑（随文本内容自动撑高，点击外部即自动保存），并修复了自动化或命令行模式下快速审批权限时偶发超时的问题。
 - **`v1.4.9`**：修复了收起右侧栏时内置浏览器窗口错位的问题，并恢复了边缘/角落拖拽缩放与更大尺寸上限；增大了命令输出抽屉高度并合并为单一滚动视图；精简了 Code Agent 的指令与内置工具，让编码过程更干净准确。
 - **`v1.4.8`**：修复了外部 MCP 会话未传 `cwd` 时重启后在侧边栏不可见的问题，并在 Windows 安装与卸载钩子中加入了升级前自动结束 `pebble.exe` 进程的处理。
 

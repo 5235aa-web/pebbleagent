@@ -128,12 +128,19 @@ async def generate_session_title(
         "stream": False,
     }
 
-    # Thinking off keeps the call fast. Providers that reject the vendor-specific
-    # block still get one plain attempt, so a title is not lost on compatibility.
-    thinking_params = apply_reasoning_mode(
-        build_thinking_params(model, False, "", keep_max_effort(config)), config
-    )
-    attempts = (thinking_params, {})
+    # Thinking off keeps the call fast. In "effort_only" mode, `thinking` is
+    # stripped, so send `reasoning_effort="minimal"` (with a wider-budget plain
+    # fallback) instead of leaving effort unset and letting reasoning eat max_tokens.
+    if (config.get("reasoning_mode") or "thinking") == "effort_only":
+        attempts = (
+            {"reasoning_effort": "minimal", "max_tokens": 128},
+            {"max_tokens": 512},
+        )
+    else:
+        thinking_params = apply_reasoning_mode(
+            build_thinking_params(model, False, "", keep_max_effort(config)), config
+        )
+        attempts = (thinking_params, {"max_tokens": 512})
     last_error = ""
     for extra in attempts:
         params = dict(base_params)

@@ -7,6 +7,12 @@ which is what the in-app update sheet shows before installing. Add the section
 before running `npm run release`; the release stops if it is missing, because a
 feed with empty notes tells the user nothing.
 
+## 1.5.1
+
+- Fixed `400` invalid request errors (`arguments must be valid JSON`) on strict OpenAI Responses gateways by ensuring empty, malformed, and truncated tool-call arguments remain valid JSON across both live turns and restored conversation history.
+- Fixed empty automatic session titles on reasoning models in `effort_only` mode by requesting `minimal` reasoning effort on the first attempt and widening the fallback token limit on retry.
+- Added streaming support for providers that emit reasoning tokens under `delta.reasoning` (in addition to `delta.reasoning_content`), allowing thought traces to display properly in the UI.
+
 ## 1.5.0
 
 - Fixed a rare timeout when permission approvals are answered immediately during automated or CLI runs.

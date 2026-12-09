@@ -38,13 +38,14 @@
 
 ## Changelog
 
-**Current Version: `v1.5.0`** — View full release notes in [CHANGELOG.md](CHANGELOG.md).
+**Current Version: `v1.5.1`** — View full release notes in [CHANGELOG.md](CHANGELOG.md).
 
-`v1.5.0` makes **User Note** and **Personal Notebook** in the Notes panel directly editable in place—no mode switching, auto-expanding smoothly to fit your text and saving automatically when you click away—and fixes a rare timeout when permission approvals are answered immediately during automated or CLI runs.
+`v1.5.1` improves compatibility with OpenCode Go and strict OpenAI Responses gateways: it keeps empty, malformed, and long truncated tool-call arguments valid JSON across live turns and restored history, fixes empty automatic session titles in `effort_only` mode by using `minimal` reasoning effort with a wider fallback token limit, and adds streaming support for `delta.reasoning` so thought traces display properly in the UI.
 
 <details>
-<summary>Previous release summaries (<code>v1.4.9</code> &middot; <code>v1.4.8</code>)</summary>
+<summary>Previous release summaries (<code>v1.5.0</code> &middot; <code>v1.4.9</code> &middot; <code>v1.4.8</code>)</summary>
 
+- **`v1.5.0`**: Made **User Note** and **Personal Notebook** in the Notes panel directly editable in place—auto-expanding smoothly to fit text and saving automatically on blur—and fixed a rare timeout when permission approvals are answered immediately during automated or CLI runs.
 - **`v1.4.9`**: Fixed built-in browser alignment when collapsing the right panel and restored smooth drag-resizing with larger size limits; made the command output drawer taller with unified scrolling; and streamlined the Code Agent's instructions and built-in tools for cleaner, more accurate coding sessions.
 - **`v1.4.8`**: Fixed MCP session persistence visibility on restart by resolving Pebble's active project when `cwd` is omitted, and updated Windows installer hooks to stop running `pebble.exe` processes cleanly before upgrades.
 

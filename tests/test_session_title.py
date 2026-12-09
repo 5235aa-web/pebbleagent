@@ -159,6 +159,30 @@ def main() -> int:
             "empty replies -> None",
             asyncio.run(generate_session_title({"model": "m"}, "hi", "yo")) is None,
         )
+        check(
+            "fallback widens max_tokens after empty/error",
+            len(fake.calls) == 2 and fake.calls[1].get("max_tokens", 0) >= 512,
+            repr(fake.calls),
+        )
+
+        fake.calls.clear()
+        fake.responses = [_reply(""), _reply("排查模型断流")]
+        title = asyncio.run(
+            generate_session_title(
+                {"model": "muse-ember-1.1-free", "reasoning_mode": "effort_only"},
+                "检查下为什么停止",
+                "我看看",
+            )
+        )
+        check(
+            "effort_only uses reasoning_effort=minimal first and recovers on wider fallback",
+            title == "排查模型断流"
+            and len(fake.calls) == 2
+            and fake.calls[0].get("reasoning_effort") == "minimal"
+            and "extra_body" not in fake.calls[0]
+            and fake.calls[1].get("max_tokens", 0) >= 512,
+            repr((title, fake.calls)),
+        )
     finally:
         openai.AsyncOpenAI = original_client
 

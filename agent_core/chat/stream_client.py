@@ -66,6 +66,21 @@ async def open_stream(
     raise last_error if last_error else RuntimeError("Failed to get API response")
 
 
+def _extract_delta_reasoning(delta: Any) -> str:
+    """Extract streaming reasoning text from `delta.reasoning_content` or `delta.reasoning`."""
+    for attr in ("reasoning_content", "reasoning"):
+        val = getattr(delta, attr, None)
+        if isinstance(val, str) and val:
+            return val
+    extra = getattr(delta, "model_extra", None)
+    if isinstance(extra, dict):
+        for key in ("reasoning_content", "reasoning"):
+            val = extra.get(key)
+            if isinstance(val, str) and val:
+                return val
+    return ""
+
+
 class StreamConsumer:
     """Consume one streamed completion, emitting frontend events."""
 
@@ -138,14 +153,15 @@ class StreamConsumer:
                     self.finish_reason = chunk.choices[0].finish_reason
                 delta = chunk.choices[0].delta
 
-                if getattr(delta, "reasoning_content", None):
+                reasoning_piece = _extract_delta_reasoning(delta)
+                if reasoning_piece:
                     if self._chunk_type == "content" and self._chunk_content:
                         self._flush_chunk()
                     self._chunk_type = "reasoning"
-                    self._chunk_content += delta.reasoning_content
-                    self.reasoning += delta.reasoning_content
-                    tokens = self._count_tokens(delta.reasoning_content)
-                    yield {"type": "reasoning", "content": delta.reasoning_content, "order": self.order_index, "tokens": tokens}
+                    self._chunk_content += reasoning_piece
+                    self.reasoning += reasoning_piece
+                    tokens = self._count_tokens(reasoning_piece)
+                    yield {"type": "reasoning", "content": reasoning_piece, "order": self.order_index, "tokens": tokens}
                     await asyncio.sleep(0)
 
                 if delta.content:

@@ -36,6 +36,7 @@ from openai import AsyncOpenAI
 
 from .agent_loader import get_cached_agent, filter_tools_for_agent, list_available_agents_from_yaml
 from .llm_client import apply_reasoning_mode, build_default_headers, keep_max_effort, normalize_base_url, provider_ready, shaping_from_provider
+from .safe_json import ensure_valid_json_arguments
 from .context_compressor import (
     # Token 计数（tiktoken + 中英文比例降级）
     estimate_tokens,
@@ -995,16 +996,27 @@ class AgentChatServiceV2:
                     removed_count += 1
                     continue
             
-            # assistant 消息的 tool_calls 必须每个都有 id
+            # assistant 消息的 tool_calls 必须每个都有 id 且 function.arguments 为合法 JSON
             # 构造副本，不原地修改入参
             if role == "assistant" and msg.get("tool_calls"):
-                if any(not tc.get("id") for tc in msg["tool_calls"]):
-                    new_tool_calls = []
-                    for j, tc in enumerate(msg["tool_calls"]):
-                        if not tc.get("id"):
-                            tc = {**tc, "id": f"fallback_tc_{i}_{j}"}
-                            logger.debug(f"[SANITIZE] messages[{i}] tool_calls[{j}] missing id, generated: {tc['id']}")
-                        new_tool_calls.append(tc)
+                new_tool_calls = []
+                tc_changed = False
+                for j, tc in enumerate(msg["tool_calls"]):
+                    tc_copy = tc
+                    if not tc.get("id"):
+                        tc_copy = {**tc_copy, "id": f"fallback_tc_{i}_{j}"}
+                        tc_changed = True
+                        logger.debug(f"[SANITIZE] messages[{i}] tool_calls[{j}] missing id, generated: {tc_copy['id']}")
+                    func = tc.get("function")
+                    if isinstance(func, dict):
+                        raw_args = func.get("arguments")
+                        norm_args = ensure_valid_json_arguments(raw_args)
+                        if not isinstance(raw_args, str) or norm_args != raw_args:
+                            tc_copy = {**tc_copy, "function": {**func, "arguments": norm_args}}
+                            tc_changed = True
+                            logger.debug(f"[SANITIZE] messages[{i}] tool_calls[{j}] normalized invalid arguments")
+                    new_tool_calls.append(tc_copy)
+                if tc_changed:
                     msg = {**msg, "tool_calls": new_tool_calls}
             
             sanitized.append(msg)
@@ -1064,6 +1076,7 @@ class AgentChatServiceV2:
                 logger.info(f"[AgentChatServiceV2] Repaired tool name case: '{tool_name}' -> '{corrected}'")
                 tc["function"]["name"] = corrected
 
+            tc["function"]["arguments"] = ensure_valid_json_arguments(function.get("arguments"))
             sanitized_tool_calls.append(tc)
 
         if dropped_tool_calls:

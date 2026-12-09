@@ -15,7 +15,7 @@ from pathlib import Path
 from contextlib import contextmanager
 import logging
 
-from .safe_json import safe_json_loads
+from .safe_json import ensure_valid_json_arguments, safe_json_loads
 
 logger = logging.getLogger(__name__)
 
@@ -816,17 +816,12 @@ def _expand_assistant_context_message(
                         f"at execution_order idx={idx} — using fallback"
                     )
                     tool_id = f"recovered_{idx}_{tool_name.replace('-', '_').replace(' ', '_')}"
-                tool_input = tool_info.get("input") or "{}"
+                tool_input = tool_info.get("input")
                 tool_output = tool_info.get("output")
                 tool_error = tool_info.get("error")
 
-                if not isinstance(tool_input, str):
-                    try:
-                        tool_input = json.dumps(tool_input, ensure_ascii=False)
-                    except Exception:
-                        tool_input = "{}"
-                # 工具参数限长，避免巨型 JSON 进入上下文
-                tool_input = _truncate_context_text(tool_input, MAX_TOOL_INPUT_CONTEXT_CHARS) or "{}"
+                # 限长且保持严格合法 JSON（openai-responses 等协议会校验历史 arguments）
+                tool_input = ensure_valid_json_arguments(tool_input, max_chars=MAX_TOOL_INPUT_CONTEXT_CHARS)
 
                 tool_calls.append({
                     "id": tool_id,

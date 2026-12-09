@@ -79,6 +79,19 @@ async def main():
     check("reasoning events emitted", sum(1 for e in events if e["type"] == "reasoning") == 2)
     check("content events emitted", sum(1 for e in events if e["type"] == "content") == 2)
 
+    # ---- delta.reasoning and model_extra fallback ----
+    order_r = []
+    c_r = StreamConsumer(order_r, 0, Cancel())
+    c_r_events = []
+    delta_attr = types.SimpleNamespace(content=None, reasoning="via attr ")
+    delta_extra = types.SimpleNamespace(content=None, model_extra={"reasoning": "via extra"})
+    chunk_attr = types.SimpleNamespace(choices=[types.SimpleNamespace(delta=delta_attr, finish_reason=None)], usage=None)
+    chunk_extra = types.SimpleNamespace(choices=[types.SimpleNamespace(delta=delta_extra, finish_reason=None)], usage=None)
+    async for ev in c_r.consume(stream_of([chunk_attr, chunk_extra, chunk(content="done", finish="stop")])):
+        c_r_events.append(ev)
+    check("delta.reasoning + model_extra accumulated", c_r.reasoning == "via attr via extra", repr(c_r.reasoning))
+    check("delta.reasoning emits reasoning events", sum(1 for e in c_r_events if e["type"] == "reasoning") == 2)
+
     # ---- live token counter (reasoning + content) ----
     order_t = []
     c_t = StreamConsumer(order_t, 0, Cancel())
