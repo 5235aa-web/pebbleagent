@@ -4,7 +4,7 @@ import logging
 import re
 import uuid
 
-from agent_core.llm_client import is_opencode_provider, provider_ready, resolve_model_thinking
+from agent_core.llm_client import is_opencode_provider, provider_ready
 
 logger = logging.getLogger(__name__)
 

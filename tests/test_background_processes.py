@@ -6,7 +6,6 @@ Run: python tests/test_background_processes.py
 """
 
 import asyncio
-import json
 import os
 import sys
 import time
