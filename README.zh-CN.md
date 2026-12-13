@@ -38,12 +38,14 @@
 
 ## 更新日志
 
-**当前版本：`v1.5.1`** — 完整发布说明请见 [CHANGELOG.md](CHANGELOG.md)。
+**当前版本：`v1.5.2`** — 完整发布说明请见 [CHANGELOG.md](CHANGELOG.md)。
 
-`v1.5.1` 增强了与 OpenCode Go 及严格校验的 OpenAI Responses 网关的兼容性：确保实时对话与历史会话恢复中的空值、畸形及超长截断工具参数始终保持合法 JSON（修复 `arguments must be valid JSON` 400 报错）；修复 `effort_only` 模式下自动生成会话标题返回空内容的问题（首轮使用 `minimal` 推理强度并放宽回退 token 上限）；并新增 `delta.reasoning` 流式思考字段兼容，使相关网关返回的思考过程能在界面中正常显示。
+`v1.5.2` 全面扩展了代码阅读编辑、多语言语义诊断、子代理协作与长驻进程托管能力：文件读取支持可选行号、文本编码自动识别与本地图片查看，编辑支持单文件原子批量修改并保留原编码与换行符；语言服务（LSP）按项目与语言隔离扩展至 TypeScript/JavaScript、Rust、Go、C/C++ 与 Python，并开放按需诊断查询；新增只读 Explore 与 Code Review 子代理及专属活动视窗、子代理模型选择器、独立中断/历史清理与用量统计；同时为 PowerShell 补齐了会话级后台进程托管，支持启动 dev server/监听任务、读取增量日志、发送标准输入与终止进程树。
 
 <details>
-<summary>历史版本摘要（<code>v1.5.0</code> &middot; <code>v1.4.9</code> &middot; <code>v1.4.8</code>）</summary>
+<summary>历史版本摘要（<code>v1.5.1</code> &middot; <code>v1.5.0</code> &middot; <code>v1.4.9</code> &middot; <code>v1.4.8</code>）</summary>
+
+- **`v1.5.1`**：增强了与 OpenCode Go 及严格校验的 OpenAI Responses 网关的兼容性，确保实时对话与历史恢复中的工具参数始终为合法 JSON，修复 `effort_only` 模式下自动生成会话标题返回空内容的问题，并新增 `delta.reasoning` 流式思考字段兼容。
 
 - **`v1.5.0`**：为右侧 Notes 面板的 **User Note** 与 **Personal Notebook** 启用了无闪烁原位直接编辑（随文本内容自动撑高，点击外部即自动保存），并修复了自动化或命令行模式下快速审批权限时偶发超时的问题。
 - **`v1.4.9`**：修复了收起右侧栏时内置浏览器窗口错位的问题，并恢复了边缘/角落拖拽缩放与更大尺寸上限；增大了命令输出抽屉高度并合并为单一滚动视图；精简了 Code Agent 的指令与内置工具，让编码过程更干净准确。

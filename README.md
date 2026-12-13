@@ -38,12 +38,14 @@
 
 ## Changelog
 
-**Current Version: `v1.5.1`** — View full release notes in [CHANGELOG.md](CHANGELOG.md).
+**Current Version: `v1.5.2`** — View full release notes in [CHANGELOG.md](CHANGELOG.md).
 
-`v1.5.1` improves compatibility with OpenCode Go and strict OpenAI Responses gateways: it keeps empty, malformed, and long truncated tool-call arguments valid JSON across live turns and restored history, fixes empty automatic session titles in `effort_only` mode by using `minimal` reasoning effort with a wider fallback token limit, and adds streaming support for `delta.reasoning` so thought traces display properly in the UI.
+`v1.5.2` expands agent coding and debugging workflows across reading, editing, language intelligence, delegation, and long-running tasks: file reading adds optional line numbers, automatic text encoding detection, and local image inspection alongside atomic multi-edit support; language server integration expands to TypeScript/JavaScript, Rust, Go, and C/C++ alongside Python with on-demand diagnostics; read-only explore and code review subagents keep heavy searches isolated with a dedicated activity viewer, per-subagent model picker, stop/history controls, and session usage tracking; and PowerShell gains managed background processes to launch dev servers or watchers, read incremental logs, send input, and terminate process trees cleanly.
 
 <details>
-<summary>Previous release summaries (<code>v1.5.0</code> &middot; <code>v1.4.9</code> &middot; <code>v1.4.8</code>)</summary>
+<summary>Previous release summaries (<code>v1.5.1</code> &middot; <code>v1.5.0</code> &middot; <code>v1.4.9</code> &middot; <code>v1.4.8</code>)</summary>
+
+- **`v1.5.1`**: Improved compatibility with OpenCode Go and strict OpenAI Responses gateways by keeping empty, malformed, and long truncated tool-call arguments valid JSON across live turns and restored history, fixed empty automatic session titles in `effort_only` mode, and added `delta.reasoning` streaming support.
 
 - **`v1.5.0`**: Made **User Note** and **Personal Notebook** in the Notes panel directly editable in place—auto-expanding smoothly to fit text and saving automatically on blur—and fixed a rare timeout when permission approvals are answered immediately during automated or CLI runs.
 - **`v1.4.9`**: Fixed built-in browser alignment when collapsing the right panel and restored smooth drag-resizing with larger size limits; made the command output drawer taller with unified scrolling; and streamlined the Code Agent's instructions and built-in tools for cleaner, more accurate coding sessions.
