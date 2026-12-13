@@ -32,6 +32,18 @@
             </button>
             <button
               type="button"
+              class="icon-btn tip tip-left subagent-head-btn"
+              :class="{ on: subagentState.open, 'is-live': runningSubagents > 0 }"
+              data-tip="Subagent activity"
+              id="subagentViewerBtn"
+              aria-label="Subagent activity"
+              @click="toggleSubagentViewer"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="7" r="2.5"/><circle cx="18" cy="17" r="2.5"/><path d="M8.5 6h3.5a2 2 0 0 1 2 2v7a2 2 0 0 0 2 2h-.5"/><line x1="14" y1="7" x2="15.5" y2="7"/></svg>
+              <span v-if="runningSubagents > 0" class="sa-head-dot" aria-hidden="true"></span>
+            </button>
+            <button
+              type="button"
               class="icon-btn tip tip-left"
               :class="{ on: embeddedBrowserState.open }"
               data-tip="Browser"
@@ -57,6 +69,11 @@ import { computed } from 'vue'
 import { activeSession, sessionState } from '../data/store'
 import { projectTerminalState, toggleProjectTerminal } from '../data/projectTerminal'
 import { embeddedBrowserState, toggleEmbeddedBrowser } from '../data/embeddedBrowser'
+import {
+  runningSubagentCount,
+  subagentState,
+  toggleSubagentViewer
+} from '../data/subagentViewer'
 
 /* The header names the session that is actually open, not the prototype's
    placeholder. Falls back to a neutral label when nothing is selected yet, and
@@ -74,4 +91,21 @@ const createdDate = computed(() => {
 /* Every row the gateway holds for the session, not just the ones that render as
    a bubble: the header is a session counter, not a transcript row count. */
 const messageCount = computed(() => sessionState.messageCount)
+const runningSubagents = computed(() => runningSubagentCount())
 </script>
+
+<style scoped>
+.subagent-head-btn {
+  position: relative;
+}
+.sa-head-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--paper);
+}
+</style>

@@ -34,13 +34,13 @@ def check(label, cond, detail=""):
 
 
 EXPECTED = {
-    "execute_code", "powershell", "read_file", "write_file",
+    "execute_code", "powershell", "bg_process", "read_file", "write_file",
     "edit_file", "delete_file", "move_file",
     "grep", "glob", "ls", "git_status", "git_log", "git_diff",
     "browser", "fetch_url", "browser_download",
     "todo_write", "clarify",
     "experience_write", "list_skills", "load_skill",
-    "lsp",
+    "lsp", "subagent",
 }
 
 missing = EXPECTED - set(TOOL_HANDLERS)

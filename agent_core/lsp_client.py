@@ -27,7 +27,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from typing import (
-    Any, Callable, Dict, List, Optional,
+    Any, Callable, Dict, List, Optional, Tuple
 )
 from urllib.parse import quote, unquote
 
@@ -52,33 +52,61 @@ MAX_RECONNECT_ATTEMPTS = 5
 RECONNECT_BASE_DELAY = 1.0  # 秒
 RECONNECT_MAX_DELAY = 30.0  # 秒
 
-# 支持的 LSP 服务器（按优先级排序）
+# 语言分组 → 扩展名映射（与 LspManager / 写后诊断共用）
+LANGUAGE_EXTENSIONS: Dict[str, Tuple[str, ...]] = {
+    "python": (".py", ".pyi", ".pyx"),
+    "typescript": (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"),
+    "rust": (".rs",),
+    "go": (".go",),
+    "cpp": (".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh"),
+}
+
+EXTENSION_TO_LANGUAGE_GROUP: Dict[str, str] = {
+    ext: group
+    for group, exts in LANGUAGE_EXTENSIONS.items()
+    for ext in exts
+}
+
+# 项目根目录特征文件 → 语言分组（用于无 file_path 时按需探测项目语言）
+PROJECT_LANGUAGE_MARKERS: Dict[str, Tuple[str, ...]] = {
+    "python": ("pyproject.toml", "setup.py", "setup.cfg", "requirements.txt"),
+    "typescript": ("tsconfig.json", "jsconfig.json", "package.json"),
+    "rust": ("Cargo.toml",),
+    "go": ("go.mod",),
+    "cpp": ("compile_commands.json", "CMakeLists.txt"),
+}
+
+# 支持的 LSP 服务器（按语言内优先级排序）
 LSP_SERVER_CANDIDATES: List[Dict[str, Any]] = [
+    # ---- Python ----
     {
         "name": "pyright",
         "display_name": "Pyright (Microsoft)",
+        "language_group": "python",
         "type": "node",
         "command": "pyright-langserver",
         "args": ["--stdio"],
         "env": {},
         "language_ids": ["python"],
         "extensions": [".py", ".pyi", ".pyx"],
-        "check_command": [],  # pyright-langserver 不支持 --version，通过 shutil.which 检测
+        "check_command": [],
     },
     {
         "name": "jedi-language-server",
         "display_name": "Jedi Language Server",
+        "language_group": "python",
         "type": "python",
-        "command": sys.executable,
-        "args": ["-m", "jedi_language_server"],
+        "command": "jedi-language-server",
+        "args": [],
         "env": {},
         "language_ids": ["python"],
         "extensions": [".py", ".pyi"],
-        "check_command": [sys.executable, "-m", "jedi_language_server", "--version"],
+        "check_command": [],
     },
     {
         "name": "pylsp",
         "display_name": "Python LSP Server",
+        "language_group": "python",
         "type": "python",
         "command": "pylsp",
         "args": [],
@@ -87,7 +115,94 @@ LSP_SERVER_CANDIDATES: List[Dict[str, Any]] = [
         "extensions": [".py", ".pyi"],
         "check_command": ["pylsp", "--version"],
     },
+    # ---- TypeScript / JavaScript ----
+    {
+        "name": "vtsls",
+        "display_name": "vtsls (TypeScript/JavaScript)",
+        "language_group": "typescript",
+        "type": "node",
+        "command": "vtsls",
+        "args": ["--stdio"],
+        "env": {},
+        "language_ids": ["typescript", "typescriptreact", "javascript", "javascriptreact"],
+        "extensions": [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"],
+        "check_command": [],
+    },
+    {
+        "name": "typescript-language-server",
+        "display_name": "TypeScript Language Server",
+        "language_group": "typescript",
+        "type": "node",
+        "command": "typescript-language-server",
+        "args": ["--stdio"],
+        "env": {},
+        "language_ids": ["typescript", "typescriptreact", "javascript", "javascriptreact"],
+        "extensions": [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"],
+        "check_command": [],
+    },
+    # ---- Rust ----
+    {
+        "name": "rust-analyzer",
+        "display_name": "rust-analyzer",
+        "language_group": "rust",
+        "type": "binary",
+        "command": "rust-analyzer",
+        "args": [],
+        "env": {},
+        "language_ids": ["rust"],
+        "extensions": [".rs"],
+        "check_command": [],
+    },
+    # ---- Go ----
+    {
+        "name": "gopls",
+        "display_name": "gopls (Go)",
+        "language_group": "go",
+        "type": "binary",
+        "command": "gopls",
+        "args": [],
+        "env": {},
+        "language_ids": ["go"],
+        "extensions": [".go"],
+        "check_command": [],
+    },
+    # ---- C / C++ ----
+    {
+        "name": "clangd",
+        "display_name": "clangd (C/C++)",
+        "language_group": "cpp",
+        "type": "binary",
+        "command": "clangd",
+        "args": [],
+        "env": {},
+        "language_ids": ["c", "cpp"],
+        "extensions": [".c", ".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh"],
+        "check_command": [],
+    },
 ]
+
+
+def get_language_group_for_file(file_path: str) -> Optional[str]:
+    """Map a file path or extension to its LSP language group, or None if unsupported."""
+    if not file_path:
+        return None
+    name = os.path.basename(file_path)
+    if name.startswith(".") and name.count(".") == 1:
+        ext = name.lower()
+    else:
+        ext = os.path.splitext(name)[1].lower()
+    return EXTENSION_TO_LANGUAGE_GROUP.get(ext)
+
+
+def detect_project_language_groups(project_path: str) -> List[str]:
+    """Detect likely language groups in project_path from root manifest files."""
+    if not project_path or not os.path.isdir(project_path):
+        return []
+    found: List[str] = []
+    for group, markers in PROJECT_LANGUAGE_MARKERS.items():
+        if any(os.path.exists(os.path.join(project_path, m)) for m in markers):
+            found.append(group)
+    return found
 
 
 # ============================================================================
@@ -424,6 +539,63 @@ class LspMessageReader:
 # LSP 服务器发现
 # ============================================================================
 
+def _resolve_candidate_command(
+    candidate: Dict[str, Any], project_path: Optional[str] = None
+) -> Optional[str]:
+    """Resolve an executable path or Python module without spawning processes or auto-downloading."""
+    command_name = candidate["command"]
+    server_type = candidate["type"]
+
+    if server_type == "node":
+        if project_path:
+            bin_dir = os.path.join(os.path.abspath(project_path), "node_modules", ".bin")
+            suffixes = (".cmd", ".exe", "") if os.name == "nt" else ("",)
+            for suffix in suffixes:
+                local_bin = os.path.join(bin_dir, command_name + suffix)
+                if os.path.isfile(local_bin):
+                    return local_bin
+        return shutil.which(command_name)
+
+    if server_type == "python":
+        if project_path:
+            sub = "Scripts" if os.name == "nt" else "bin"
+            suffixes = (".exe", ".cmd", "") if os.name == "nt" else ("",)
+            for venv_name in (".venv", "venv"):
+                for suffix in suffixes:
+                    local_bin = os.path.join(os.path.abspath(project_path), venv_name, sub, command_name + suffix)
+                    if os.path.isfile(local_bin):
+                        return local_bin
+        found = shutil.which(command_name)
+        if found:
+            return found
+        # Never run `sys.executable -m ...` when frozen by PyInstaller: sys.executable
+        # points to pebble-backend.exe rather than a Python interpreter.
+        if not getattr(sys, "frozen", False):
+            module_name = candidate["name"].replace("-", "_")
+            try:
+                if importlib.util.find_spec(module_name) is not None:
+                    return sys.executable
+            except Exception:
+                pass
+        return None
+
+    # Generic native binary (rust-analyzer, gopls, clangd)
+    found = shutil.which(command_name)
+    if found:
+        return found
+    exe_name = f"{command_name}.exe" if os.name == "nt" else command_name
+    extra_dirs = []
+    if command_name == "rust-analyzer":
+        extra_dirs.append(os.path.join(os.path.expanduser("~"), ".cargo", "bin"))
+    elif command_name == "gopls":
+        extra_dirs.append(os.path.join(os.path.expanduser("~"), "go", "bin"))
+    for d in extra_dirs:
+        p = os.path.join(d, exe_name)
+        if os.path.isfile(p):
+            return p
+    return None
+
+
 def is_lsp_available() -> bool:
     """Fast check whether any supported LSP server binary or Python module is installed.
 
@@ -432,69 +604,36 @@ def is_lsp_available() -> bool:
     and does not treat bare `npx` as an installed LSP server.
     """
     for candidate in LSP_SERVER_CANDIDATES:
-        command_name = candidate["command"]
-        server_type = candidate["type"]
-        if server_type == "node":
-            if shutil.which(command_name):
-                return True
-        elif server_type == "python":
-            if shutil.which(command_name):
-                return True
-            module_name = candidate["name"].replace("-", "_")
-            try:
-                if importlib.util.find_spec(module_name) is not None:
-                    return True
-            except Exception:
-                pass
+        if _resolve_candidate_command(candidate) is not None:
+            return True
     return False
 
 
-def find_available_lsp_server() -> Optional[Dict[str, Any]]:
-    """
-    查找系统中可用的 LSP 服务器
-    
-    按优先级依次检查每个候选服务器，返回第一个可用的。
-    
-    Returns:
-        服务器配置字典，或 None（无一可用）
-    """
+def find_available_lsp_server(
+    language_group: Optional[str] = "python",
+    project_path: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Find the highest-priority installed LSP server for a language group (or any if None)."""
     for candidate in LSP_SERVER_CANDIDATES:
-        command_name = candidate["command"]
-        server_type = candidate["type"]
-        display_name = candidate["display_name"]
-        
-        if server_type == "node":
-            # Pyright：通过 shutil.which 检测
-            if shutil.which(command_name):
-                logger.info(f"[LspDiscovery] Found LSP server: {display_name} at {shutil.which(command_name)}")
-                return candidate
-            # npx 备选方案
-            if shutil.which("npx"):
-                logger.info(f"[LspDiscovery] Found 'npx', will use it for {display_name}")
-                npx_candidate = dict(candidate)
-                npx_candidate["command"] = "npx"
-                npx_candidate["args"] = ["-y", "pyright-langserver", "--stdio"]
-                return npx_candidate
-        
-        elif server_type == "python":
-            if shutil.which(command_name):
-                logger.info(f"[LspDiscovery] Found LSP server: {display_name} at {shutil.which(command_name)}")
-                return candidate
-            
-            # 通过 python -m 方式检查模块是否可导入
-            module_name = candidate["name"].replace('-', '_')
-            try:
-                result = subprocess.run(
-                    [sys.executable, "-c", f"import {module_name}"],
-                    capture_output=True, timeout=10
-                )
-                if result.returncode == 0:
-                    logger.info(f"[LspDiscovery] Found Python module: {candidate['name']}")
-                    return candidate
-            except Exception:
-                pass
-    
-    logger.warning("[LspDiscovery] No LSP server found. Install one of: pyright, jedi-language-server, python-lsp-server")
+        if language_group and candidate.get("language_group") != language_group:
+            continue
+        resolved = _resolve_candidate_command(candidate, project_path=project_path)
+        if resolved is None:
+            continue
+        resolved_cfg = dict(candidate)
+        if resolved == sys.executable and candidate["command"] != sys.executable:
+            module_name = candidate["name"].replace("-", "_")
+            resolved_cfg["command"] = sys.executable
+            resolved_cfg["args"] = ["-m", module_name] + list(candidate.get("args", []))
+        else:
+            resolved_cfg["command"] = resolved
+        logger.info(
+            f"[LspDiscovery] Found LSP server ({resolved_cfg.get('language_group')}): "
+            f"{resolved_cfg['display_name']} at {resolved}"
+        )
+        return resolved_cfg
+
+    logger.debug(f"[LspDiscovery] No LSP server found for language_group={language_group}")
     return None
 
 
@@ -505,69 +644,53 @@ def find_available_lsp_server() -> Optional[Dict[str, Any]]:
 class LspClient:
     """
     Language Server Protocol 客户端
-    
+
     通过 stdio 与 LSP 服务器通信，实现异步 JSON-RPC 2.0 协议。
-    
-    使用方式:
-        client = LspClient()
-        await client.initialize(project_path="/path/to/project")
-        
-        # 打开文件后即可请求
-        await client.open_file("/path/to/file.py", content)
-        result = await client.go_to_definition("/path/to/file.py", line=10, character=5)
-        
-        await client.shutdown()
-    
-    线程安全：写操作由 _write_lock 保护，读操作由 _reader_task 独占。
+    每个实例绑定一个 (project_path, language_group)，由 LspManager 统一管理生命周期。
     """
-    
-    _instance: Optional["LspClient"] = None
-    _lock = threading.Lock()
-    
-    def __new__(cls):
-        if cls._instance is None:
-            with cls._lock:
-                if cls._instance is None:
-                    cls._instance = super().__new__(cls)
-                    cls._instance._initialized = False
-        return cls._instance
-    
-    def __init__(self):
-        if self._initialized:
-            return
-        
-        self._initialized = True
+
+    def __init__(self, language_group: str = "python", project_path: str = ""):
+        self._language_group = language_group
+        self._project_path = os.path.abspath(project_path) if project_path else ""
         self._state = LspConnectionState()
-        
+
         # 子进程
         self._process: Optional[asyncio.subprocess.Process] = None
-        
+
         # I/O
         self._reader_task: Optional[asyncio.Task] = None
         self._write_lock = asyncio.Lock()
-        
+
         # 请求匹配
         self._request_id: int = 0
         self._pending_requests: Dict[int, asyncio.Future] = {}
-        
+
         # 文件追踪
         self._open_files: Dict[str, str] = {}  # uri → content
-        
+
         # 服务器配置
         self._server_config: Optional[Dict[str, Any]] = None
-        
+
         # 取消信号
         self._shutdown_event = asyncio.Event()
-        
+
         # 通知处理器
         self._notification_handlers: Dict[str, List[Callable]] = {}
-        
+
         # 诊断收集（key: 标准化后的文件路径, value: 诊断列表）
         self._diagnostics: Dict[str, List[Dict[str, Any]]] = {}
         # 诊断推送事件（key: 标准化路径, value: asyncio.Event 用于等待）
         self._diagnostics_events: Dict[str, asyncio.Event] = {}
-        
-        logger.info("[LspClient] Instance created")
+
+        logger.debug(f"[LspClient] Instance created (language={language_group})")
+
+    @property
+    def language_group(self) -> str:
+        return self._language_group
+
+    @property
+    def project_path(self) -> str:
+        return self._project_path
     
     # ========================================================================
     # 状态查询
@@ -593,33 +716,37 @@ class LspClient:
     # 连接管理
     # ========================================================================
     
-    async def initialize(self, project_path: str) -> bool:
-        """
-        初始化 LSP 客户端：发现服务器 → 启动进程 → 握手
-        
-        Args:
-            project_path: 项目根目录
-        
-        Returns:
-            是否成功初始化
-        """
+    async def initialize(
+        self,
+        project_path: str,
+        language_group: Optional[str] = None,
+        server_config: Optional[Dict[str, Any]] = None,
+    ) -> bool:
+        """初始化 LSP 客户端：发现服务器 → 启动进程 → 握手。"""
+        abs_project = os.path.abspath(project_path)
         if self._state.initialized:
-            logger.info("[LspClient] Already initialized")
-            return True
-        
-        # 1. 发现服务器
-        server_config = find_available_lsp_server()
-        if not server_config:
-            self._state.error = "No LSP server found. Install pyright or jedi-language-server."
-            logger.error(f"[LspClient] {self._state.error}")
+            if not self._project_path or os.path.normcase(self._project_path) == os.path.normcase(abs_project):
+                logger.info("[LspClient] Already initialized")
+                return True
+            await self.shutdown()
+            self._shutdown_event.clear()
+
+        lang = language_group or self._language_group
+        self._language_group = lang
+        self._project_path = abs_project
+
+        cfg = server_config or find_available_lsp_server(language_group=lang, project_path=abs_project)
+        if not cfg:
+            self._state.error = f"No LSP server found for language '{lang}'."
+            logger.debug(f"[LspClient] {self._state.error}")
             return False
-        
-        self._server_config = server_config
-        self._state.server_name = server_config["name"]
-        self._state.server_display_name = server_config["display_name"]
+
+        self._server_config = cfg
+        self._state.server_name = cfg["name"]
+        self._state.server_display_name = cfg["display_name"]
         self._state.start_time = time.time()
         
-        logger.info(f"[LspClient] Using LSP server: {server_config['display_name']}")
+        logger.info(f"[LspClient] Using LSP server ({lang}): {cfg['display_name']}")
         
         # 2. 启动子进程
         success = await self._start_process()
@@ -627,7 +754,7 @@ class LspClient:
             return False
         
         # 3. 发送 initialize 请求
-        success = await self._send_initialize(os.path.abspath(project_path))
+        success = await self._send_initialize(abs_project)
         if not success:
             return False
         
@@ -637,7 +764,7 @@ class LspClient:
         self._state.initialized = True
         self._state.connected = True
         
-        logger.info(f"[LspClient] Initialized successfully with {server_config['display_name']}")
+        logger.info(f"[LspClient] Initialized successfully with {cfg['display_name']}")
         return True
     
     async def _start_process(self) -> bool:
@@ -652,13 +779,15 @@ class LspClient:
         logger.info(f"[LspClient] Starting process: {command} {' '.join(args)}")
         
         try:
-            # Windows 上处理 .CMD 文件：需要使用 cmd /c 包装
-            resolved_command = shutil.which(command)
-            if resolved_command and os.name == 'nt' and resolved_command.upper().endswith('.CMD'):
-                # 将 cmd /c 作为命令，原始 command args 作为参数
+            # Windows 上处理 .CMD/.BAT 文件：需要使用 cmd /c 包装
+            if os.path.isabs(command) and os.path.isfile(command):
+                resolved_command = command
+            else:
+                resolved_command = shutil.which(command)
+            if resolved_command and os.name == 'nt' and resolved_command.upper().endswith(('.CMD', '.BAT')):
                 actual_cmd = os.environ.get('COMSPEC', 'cmd.exe')
                 full_args = ['/c', resolved_command] + args
-                logger.info(f"[LspClient] Windows .CMD detected, using: {actual_cmd} {' '.join(full_args)}")
+                logger.info(f"[LspClient] Windows .CMD/.BAT detected, using: {actual_cmd} {' '.join(full_args)}")
             elif resolved_command:
                 actual_cmd = resolved_command
                 full_args = args
@@ -1205,9 +1334,22 @@ class LspClient:
             ".pyi": "python",
             ".pyx": "python",
             ".js": "javascript",
+            ".mjs": "javascript",
+            ".cjs": "javascript",
             ".ts": "typescript",
+            ".mts": "typescript",
+            ".cts": "typescript",
             ".tsx": "typescriptreact",
             ".jsx": "javascriptreact",
+            ".rs": "rust",
+            ".go": "go",
+            ".c": "c",
+            ".h": "c",
+            ".cpp": "cpp",
+            ".cc": "cpp",
+            ".cxx": "cpp",
+            ".hpp": "cpp",
+            ".hh": "cpp",
             ".json": "json",
             ".html": "html",
             ".css": "css",
@@ -1220,7 +1362,20 @@ class LspClient:
             ".bash": "shellscript",
         }
         return language_map.get(ext, "plaintext")
-    
+
+    @staticmethod
+    def _read_text_safe(file_path: str) -> Optional[str]:
+        """Read text file using shared encoding detection, returning None on binary/error."""
+        try:
+            from .tool_impl.filesystem import _read_text_with_meta
+            decoded = _read_text_with_meta(file_path)
+            if decoded.is_binary:
+                return None
+            return decoded.text_lf
+        except Exception as e:
+            logger.debug(f"[LspClient] Failed to read file {file_path}: {e}")
+            return None
+
     async def ensure_file_open(self, file_path: str) -> bool:
         """
         确保文件已在 LSP 服务器中打开
@@ -1242,12 +1397,8 @@ class LspClient:
             logger.warning(f"[LspClient] File not found: {file_path}")
             return False
         
-        # 读取文件内容
-        try:
-            with open(file_path, 'r', encoding='utf-8') as f:
-                content = f.read()
-        except Exception as e:
-            logger.error(f"[LspClient] Failed to read file {file_path}: {e}")
+        content = self._read_text_safe(file_path)
+        if content is None:
             return False
         
         return await self.open_file(file_path, content)
@@ -1756,13 +1907,10 @@ class LspClient:
         
         if uri in self._open_files:
             # 文件已打开 → 发送 didChange 通知
-            try:
-                with open(file_path, 'r', encoding='utf-8') as f:
-                    content = f.read()
+            content = self._read_text_safe(file_path)
+            if content is not None:
                 self._open_files[uri] = content
-            except Exception:
-                pass
-            
+
             await self._send_notification("textDocument/didChange", {
                 "textDocument": {
                     "uri": uri,
@@ -1773,10 +1921,10 @@ class LspClient:
                 ],
             })
             return True
-        
+
         # 文件未打开 → 发送 didOpen
         return await self.ensure_file_open(file_path)
-    
+
     def get_diagnostics(self, file_path: str) -> List[Dict[str, Any]]:
         """
         获取文件的 LSP 诊断结果（非阻塞，返回已缓存的诊断）。
@@ -1791,6 +1939,14 @@ class LspClient:
         diags = self._diagnostics.get(normalized, [])
         # 按 severity 排序: 1(ERROR) 优先
         return sorted(diags, key=lambda d: d.get("severity", 4))
+
+    def get_all_diagnostics(self) -> Dict[str, List[Dict[str, Any]]]:
+        """Return cached diagnostics across all files known to this server."""
+        return {
+            path: sorted(diags, key=lambda d: d.get("severity", 4))
+            for path, diags in self._diagnostics.items()
+            if diags
+        }
     
     async def wait_for_diagnostics(
         self, file_path: str, timeout: float = 3.0
@@ -1822,30 +1978,34 @@ class LspClient:
         return self.get_diagnostics(file_path)
     
     @staticmethod
-    def report_diagnostics(file_path: str, diagnostics: List[Dict[str, Any]],
-                           max_per_file: int = 20) -> str:
-        """
-        格式化诊断结果为人类可读的报告。
-        
-        仅报告 severity=1（ERROR）的诊断，忽略 WARNING/INFO/HINT。
-        
-        Args:
-            file_path: 文件路径
-            diagnostics: 诊断列表
-            max_per_file: 每个文件最多报告的错误数
-        
-        Returns:
-            格式化的诊断报告字符串，无错误时返回空字符串
+    def report_diagnostics(
+        file_path: str,
+        diagnostics: List[Dict[str, Any]],
+        max_per_file: int = 20,
+        include_warnings: bool = False,
+    ) -> str:
+        """格式化诊断结果为人类可读的报告。
+
+        默认仅报告 severity=1 (ERROR)（用于写后自动检查）；当 include_warnings=True
+        时同时包含 severity=2 (WARN)，供主动查询 diagnostics 使用。
         """
         severity_names = {1: "ERROR", 2: "WARN", 3: "INFO", 4: "HINT"}
-        errors = [d for d in diagnostics if d.get("severity") == 1]
-        
-        if not errors:
+        allowed_severities = {1, 2} if include_warnings else {1}
+        filtered = sorted(
+            (d for d in diagnostics if d.get("severity") in allowed_severities),
+            key=lambda d: (
+                d.get("severity", 4),
+                d.get("range", {}).get("start", {}).get("line", 0),
+                d.get("range", {}).get("start", {}).get("character", 0),
+            ),
+        )
+
+        if not filtered:
             return ""
-        
-        limited = errors[:max_per_file]
-        more = len(errors) - max_per_file
-        
+
+        limited = filtered[:max_per_file]
+        more = len(filtered) - max_per_file
+
         lines = [f'<diagnostics file="{file_path}">']
         for d in limited:
             sev = severity_names.get(d.get("severity", 1), "UNKNOWN")
@@ -1853,10 +2013,10 @@ class LspClient:
             col = d.get("range", {}).get("start", {}).get("character", 0) + 1
             msg = d.get("message", "")
             lines.append(f"{sev} [{line}:{col}] {msg}")
-        
+
         if more > 0:
-            lines.append(f"... 还有 {more} 个错误")
-        
+            lines.append(f"... 还有 {more} 条诊断")
+
         lines.append("</diagnostics>")
         return "\n".join(lines)
     
@@ -1922,34 +2082,153 @@ class LspClient:
 
 
 # ============================================================================
-# 全局实例
+# 多项目多语言管理器 LspManager & 全局兼容接口
 # ============================================================================
 
+_FAILURE_COOLDOWN_SECONDS = 60.0
+
+
+class LspManager:
+    """Manage LspClient instances keyed by (project_path, language_group)."""
+
+    def __init__(self) -> None:
+        self._clients: Dict[Tuple[str, str], LspClient] = {}
+        self._locks: Dict[Tuple[str, str], asyncio.Lock] = {}
+        self._failed_until: Dict[Tuple[str, str], float] = {}
+        self._guard = threading.Lock()
+
+    @staticmethod
+    def _normalize_project(project_path: str) -> str:
+        return os.path.normcase(os.path.abspath(project_path or os.getcwd()))
+
+    def _get_lock(self, key: Tuple[str, str]) -> asyncio.Lock:
+        with self._guard:
+            lock = self._locks.get(key)
+            if lock is None:
+                lock = asyncio.Lock()
+                self._locks[key] = lock
+            return lock
+
+    async def get_client(
+        self, project_path: str, language_group: str
+    ) -> Optional[LspClient]:
+        """Return an initialized LspClient for (project_path, language_group), starting lazily."""
+        if not language_group:
+            return None
+        abs_project = os.path.abspath(project_path or os.getcwd())
+        key = (self._normalize_project(abs_project), language_group)
+        lock = self._get_lock(key)
+
+        async with lock:
+            existing = self._clients.get(key)
+            if existing is not None:
+                if existing.is_initialized and existing.is_connected:
+                    return existing
+                try:
+                    await existing.shutdown()
+                except Exception:
+                    pass
+                self._clients.pop(key, None)
+
+            now = time.monotonic()
+            if now < self._failed_until.get(key, 0.0):
+                return None
+
+            cfg = find_available_lsp_server(language_group=language_group, project_path=abs_project)
+            if not cfg:
+                self._failed_until[key] = now + _FAILURE_COOLDOWN_SECONDS
+                return None
+
+            client = LspClient(language_group=language_group, project_path=abs_project)
+            ok = await client.initialize(
+                abs_project, language_group=language_group, server_config=cfg
+            )
+            if not ok:
+                try:
+                    await client.shutdown()
+                except Exception:
+                    pass
+                self._failed_until[key] = time.monotonic() + _FAILURE_COOLDOWN_SECONDS
+                return None
+
+            self._failed_until.pop(key, None)
+            self._clients[key] = client
+            return client
+
+    async def get_client_for_file(
+        self, project_path: str, file_path: str
+    ) -> Optional[LspClient]:
+        """Route a file to its language-specific LspClient for project_path."""
+        lang = get_language_group_for_file(file_path)
+        if not lang:
+            return None
+        return await self.get_client(project_path, lang)
+
+    def get_active_clients(self, project_path: Optional[str] = None) -> List[LspClient]:
+        """Return currently initialized and connected clients (optionally scoped to project_path)."""
+        target_norm = self._normalize_project(project_path) if project_path else None
+        out: List[LspClient] = []
+        for (proj_norm, _lang), client in list(self._clients.items()):
+            if target_norm is not None and proj_norm != target_norm:
+                continue
+            if client.is_initialized and client.is_connected:
+                out.append(client)
+        return out
+
+    async def ensure_project_clients(self, project_path: str) -> List[LspClient]:
+        """Return active clients for project_path, lazily starting detected project languages if none active."""
+        active = self.get_active_clients(project_path)
+        if active:
+            return active
+
+        abs_project = os.path.abspath(project_path or os.getcwd())
+        candidates = detect_project_language_groups(abs_project)
+        if not candidates:
+            candidates = ["python", "typescript", "rust", "go", "cpp"]
+
+        started: List[LspClient] = []
+        for lang in candidates:
+            client = await self.get_client(abs_project, lang)
+            if client is not None:
+                started.append(client)
+        return started
+
+    async def shutdown_all(self) -> None:
+        """Shut down all managed LspClient processes and reset cached state."""
+        for client in list(self._clients.values()):
+            try:
+                await client.shutdown()
+            except Exception as e:
+                logger.debug(f"[LspManager] Error shutting down client: {e}")
+        self._clients.clear()
+        self._failed_until.clear()
+
+
+_lsp_manager: Optional[LspManager] = None
+_lsp_manager_lock = threading.Lock()
+
+
+def get_lsp_manager() -> LspManager:
+    """Get the global LspManager singleton."""
+    global _lsp_manager
+    if _lsp_manager is None:
+        with _lsp_manager_lock:
+            if _lsp_manager is None:
+                _lsp_manager = LspManager()
+    return _lsp_manager
+
+
 def get_lsp_client() -> LspClient:
-    """获取全局 LspClient 单例"""
+    """Compatibility helper returning a standalone LspClient instance."""
     return LspClient()
 
 
-async def ensure_lsp_initialized(project_path: str) -> Optional[LspClient]:
-    """
-    确保 LSP 客户端已初始化
-    
-    如果尚未初始化，自动发现服务器并初始化。
-    
-    Args:
-        project_path: 项目根目录
-    
-    Returns:
-        LspClient 实例，或 None（初始化失败）
-    """
-    client = get_lsp_client()
-    
-    if client.is_initialized:
-        return client
-    
-    success = await client.initialize(project_path)
-    if not success:
-        logger.warning(f"[LspClient] Failed to initialize for project: {project_path}")
-        return None
-    
-    return client
+async def ensure_lsp_initialized(
+    project_path: str, file_path: Optional[str] = None
+) -> Optional[LspClient]:
+    """Ensure an LSP client is initialized for project_path (and optional file_path)."""
+    manager = get_lsp_manager()
+    if file_path:
+        return await manager.get_client_for_file(project_path, file_path)
+    clients = await manager.ensure_project_clients(project_path)
+    return clients[0] if clients else None

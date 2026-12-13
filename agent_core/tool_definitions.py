@@ -74,7 +74,11 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": "read_file",
-                "description": "读取文件内容。支持文本文件、代码文件、配置文件等。",
+                "description": (
+                    "读取文件内容。支持文本/代码/配置文件（自动识别 UTF-8/BOM/GBK/UTF-16 编码，"
+                    "默认输出 1-based 行号前缀 `行号|内容`，便于精确引用与调用 lsp）以及常见本地图片"
+                    "（png/jpg/jpeg/gif/webp/bmp，将附带到对话供视觉检查）。大文件可用 start_line/end_line 分段读取。"
+                ),
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -84,11 +88,16 @@ def get_tools_definition() -> List[Dict[str, Any]]:
                         },
                         "start_line": {
                             "type": "integer",
-                            "description": "起始行号（可选）"
+                            "description": "起始行号（1-based，可选）"
                         },
                         "end_line": {
                             "type": "integer",
-                            "description": "结束行号（可选）"
+                            "description": "结束行号（1-based，可选）"
+                        },
+                        "show_line_numbers": {
+                            "type": "boolean",
+                            "description": "是否在每行前显示 1-based 行号前缀（格式 `行号|内容`，默认 true）",
+                            "default": True
                         }
                     },
                     "required": ["file_path"]
@@ -127,10 +136,11 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "function": {
                 "name": "edit_file",
                 "description": (
-                    "编辑已存在的文件。支持两种模式（优先级从高到低）：\n"
-                    "1.【最推荐】搜索-替换块（search_block + replace_block）：提供代码片段及前后各 1-3 行上下文，引擎使用模糊匹配自动定位唯一位置，容忍缩进/空白差异。\n"
-                    "2.【推荐】字符串匹配（old_string + new_string）：精确查找并替换文本，old_string 必须在文件中唯一出现（或设 replace_all=true）。\n\n"
-                    "使用前必须先用 read_file 读取目标文件，且代码须从行号前缀后的实际内容复制（不含行号前缀）。新建文件请用 write_file。"
+                    "编辑已存在的文件，写回时自动保留原文件编码（UTF-8/BOM/GBK/UTF-16）与换行符（CRLF/LF）。支持：\n"
+                    "1.【多处修改推荐】原子批量编辑（edits 数组）：同一文件多处修改一次提交，全部校验通过才写盘，任一失败整体回滚。\n"
+                    "2.【单处最推荐】搜索-替换块（search_block + replace_block）：提供代码片段及前后各 1-3 行上下文，引擎使用模糊匹配自动定位唯一位置。\n"
+                    "3.【精确替换】字符串匹配（old_string + new_string）：精确查找并替换文本，old_string 须在文件中唯一（或设 replace_all=true）。\n\n"
+                    "使用前必须先用 read_file 读取目标文件，且代码须从行号前缀（`行号|`）后的实际内容复制（不含行号和 `|`）。新建文件请用 write_file。"
                 ),
                 "parameters": {
                     "type": "object",
@@ -138,6 +148,36 @@ def get_tools_definition() -> List[Dict[str, Any]]:
                         "file_path": {
                             "type": "string",
                             "description": "文件路径（绝对路径或相对于项目目录的路径）"
+                        },
+                        "edits": {
+                            "type": "array",
+                            "description": "原子批量编辑列表（单文件多处修改时使用，不可与顶层 search_block/old_string 同时传）。每项支持 search_block/replace_block 或 old_string/new_string/replace_all。",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "search_block": {
+                                        "type": "string",
+                                        "description": "待替换代码片段及上下文（建议前后各 1-3 行）"
+                                    },
+                                    "replace_block": {
+                                        "type": "string",
+                                        "description": "替换后的新代码片段"
+                                    },
+                                    "old_string": {
+                                        "type": "string",
+                                        "description": "精确待替换旧文本"
+                                    },
+                                    "new_string": {
+                                        "type": "string",
+                                        "description": "替换后的新文本"
+                                    },
+                                    "replace_all": {
+                                        "type": "boolean",
+                                        "description": "是否替换所有匹配项（默认 false）",
+                                        "default": False
+                                    }
+                                }
+                            }
                         },
                         "search_block": {
                             "type": "string",
@@ -505,7 +545,7 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": "powershell",
-                "description": "Run a PowerShell command and return its output; use it for Windows-native work. The whole output is read back into the context, so redirect anything over a few KB to a file and read it back with read_file or grep (command > log 2>&1). Avoid the more pager and findstr /C:. Keep timeout at 60000 ms (60 s) or less; for long jobs write a log file and poll it.",
+                "description": "Run a PowerShell command on Windows. By default runs synchronously and waits up to `timeout` (<= 60000 ms). For long-running dev servers or watch jobs (npm run dev, uvicorn, etc.), set `run_in_background=True` to collect initial startup logs (~1.5s) and return a `task_id` without blocking; manage running tasks via `bg_process`. Avoid `more` and `findstr /C:`.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -515,16 +555,63 @@ def get_tools_definition() -> List[Dict[str, Any]]:
                         },
                         "timeout": {
                             "type": "integer",
-                            "description": "Timeout in milliseconds",
+                            "description": "Timeout in milliseconds for synchronous commands (default 60000)",
                             "default": 60000
                         },
                         "run_in_background": {
                             "type": "boolean",
-                            "description": "Run the command in the background",
+                            "description": "Start as a managed background process and return task_id after brief startup capture",
                             "default": False
                         }
                     },
                     "required": ["command"]
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "bg_process",
+                "description": (
+                    "统一管理当前会话的后台进程（由 powershell run_in_background=True 启动）。支持 action：\n"
+                    "- list — 列出当前会话所有后台进程（task_id、运行状态、PID、退出码、未读日志字节）\n"
+                    "- output {task_id, wait_ms?, max_chars?} — 读取自上次查看以来新增的增量输出（可设 wait_ms 等待新输出或退出）\n"
+                    "- input {task_id, input, newline?} — 向运行中进程的标准输入发送文本\n"
+                    "- kill {task_id} — 终止后台进程树并回收最终输出"
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "action": {
+                            "type": "string",
+                            "enum": ["list", "output", "input", "kill"],
+                            "description": "管理动作"
+                        },
+                        "task_id": {
+                            "type": "string",
+                            "description": "后台任务 ID（output/input/kill 必填）"
+                        },
+                        "input": {
+                            "type": "string",
+                            "description": "写入标准输入的文本（action='input' 必填）"
+                        },
+                        "newline": {
+                            "type": "boolean",
+                            "description": "action='input' 时若结尾无换行则自动补换行",
+                            "default": True
+                        },
+                        "wait_ms": {
+                            "type": "integer",
+                            "description": "action='output' 时最多等待新输出或进程退出的毫秒数（0-30000）",
+                            "default": 0
+                        },
+                        "max_chars": {
+                            "type": "integer",
+                            "description": "最多返回的增量字符数（超长保留最新部分）",
+                            "default": 16000
+                        }
+                    },
+                    "required": ["action"]
                 }
             }
         },
@@ -642,7 +729,8 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "function": {
                 "name": "lsp",
                 "description": (
-                    "LSP 代码智能查询（支持定义跳转、引用查找、悬停类型、文档/工作区符号、接口实现、调用层次）。"
+                    "多语言 LSP 代码智能查询（支持 Python、TypeScript/JS、Rust、Go、C/C++："
+                    "诊断报错查询、定义跳转、引用查找、悬停类型、文档/工作区符号、接口实现、调用层次）。"
                     "只读操作，可以并发执行。"
                 ),
                 "parameters": {
@@ -652,6 +740,7 @@ def get_tools_definition() -> List[Dict[str, Any]]:
                             "type": "string",
                             "description": "LSP 操作类型",
                             "enum": [
+                                "diagnostics",
                                 "go_to_definition",
                                 "find_references",
                                 "hover",
@@ -665,7 +754,7 @@ def get_tools_definition() -> List[Dict[str, Any]]:
                         },
                         "file_path": {
                             "type": "string",
-                            "description": "文件路径（除 workspace_symbol 外均必需）"
+                            "description": "文件路径（除 workspace_symbol 外均建议提供；diagnostics 不传时返回工作区已加载文件的诊断缓存）"
                         },
                         "line": {
                             "type": "integer",
@@ -679,6 +768,12 @@ def get_tools_definition() -> List[Dict[str, Any]]:
                             "type": "string",
                             "description": "工作区符号搜索关键词（仅 workspace_symbol 使用，留空返回所有项目符号）",
                             "default": ""
+                        },
+                        "severity": {
+                            "type": "string",
+                            "description": "仅 diagnostics 使用：'all' 返回 Error 与 Warning（默认），'error' 仅返回 Error",
+                            "enum": ["all", "error"],
+                            "default": "all"
                         }
                     },
                     "required": ["action"]
@@ -718,6 +813,34 @@ def get_tools_definition() -> List[Dict[str, Any]]:
                         }
                     },
                     "required": ["statement"]
+                }
+            }
+        },
+        # ==================== 子代理委派 ====================
+        {
+            "type": "function",
+            "function": {
+                "name": "subagent",
+                "description": (
+                    "委派独立的只读子代理执行耗时探索或代码审查，避免大量中间搜索/文件读取污染主对话上下文。"
+                    "只读操作，可并发委派多个互不依赖的调研任务。"
+                    "已知确切文件且只需 1-2 次读取时请直接用 read_file/grep；需要跨 3 个以上文件摸底或独立审查变更时再委派。"
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "agent": {
+                            "type": "string",
+                            "description": "子代理类型：explore（跨文件代码探索定位）或 code_review（变更审查与缺陷排查）",
+                            "enum": ["explore", "code_review"],
+                            "default": "explore"
+                        },
+                        "task": {
+                            "type": "string",
+                            "description": "清晰、自包含的任务说明，写明调研目标及期望返回的信息（如相关文件路径、1-based 行号与符号签名）"
+                        }
+                    },
+                    "required": ["agent", "task"]
                 }
             }
         },

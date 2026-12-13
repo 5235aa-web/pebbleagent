@@ -715,13 +715,20 @@ async def main(host: str = "127.0.0.1", port: int = 19876):
     # guard is _check_payload_limits plus the connection cap above.
     lan_access.register_apply_hook(_apply_lan_config)
 
-    async with websockets.serve(handle_ws, host, port, ping_interval=30, ping_timeout=60, max_size=_MAX_MESSAGE_SIZE):
-        lan_cfg = lan_access.load_config()
-        if lan_cfg.enabled:
-            await _start_lan_server(lan_cfg)
-        else:
-            logger.info("[WS] LAN listener disabled (enable from Settings > Connection)")
-        await asyncio.Future()  # run forever
+    try:
+        async with websockets.serve(handle_ws, host, port, ping_interval=30, ping_timeout=60, max_size=_MAX_MESSAGE_SIZE):
+            lan_cfg = lan_access.load_config()
+            if lan_cfg.enabled:
+                await _start_lan_server(lan_cfg)
+            else:
+                logger.info("[WS] LAN listener disabled (enable from Settings > Connection)")
+            await asyncio.Future()  # run forever
+    finally:
+        try:
+            from agent_core.state.background_processes import shutdown_all_background_processes
+            shutdown_all_background_processes()
+        except Exception as exc:
+            logger.warning(f"[WS] Failed to shutdown background processes: {exc}")
 
 def run_server(host: Optional[str] = None, port: Optional[int] = None):
     """Entry point: run the WebSocket server."""

@@ -10,94 +10,71 @@ from typing import Any, Dict, List, Optional
 logger = logging.getLogger(__name__)
 
 
-
-_lsp_client = None
-
-
-_lsp_initialized = False
-
-
 class LspToolsMixin:
 
     async def _lsp_diagnostics_after_write(self, file_path: str) -> str:
         """
         写入文件后自动获取 LSP 诊断，拼接到工具返回值中。
-        
-        完全静默——LSP 不可用时返回空字符串，不抛出异常。
-        仅对代码文件类型触发诊断。
+
+        完全静默——LSP 不可用或不支持该语言时返回空字符串，不抛出异常。
         """
-        ext = os.path.splitext(file_path)[1].lower()
-        if ext not in (".py", ".pyi", ".ts", ".tsx", ".js", ".jsx", ".json"):
-            return ""
-        
         try:
-            from ..lsp_client import ensure_lsp_initialized
-            client = await ensure_lsp_initialized(self._current_project_path)
+            from ..lsp_client import get_language_group_for_file, get_lsp_manager
+            if not get_language_group_for_file(file_path):
+                return ""
+
+            client = await get_lsp_manager().get_client_for_file(
+                self._current_project_path, file_path
+            )
             if client is None:
                 return ""
-            
+
             await client.touch_file(file_path)
             diagnostics = await client.wait_for_diagnostics(file_path, timeout=3.0)
-            report = client.report_diagnostics(file_path, diagnostics)
-            
+            report = client.report_diagnostics(
+                file_path, diagnostics, include_warnings=False
+            )
+
             if report:
                 return f"\n\nLSP 检测到以下错误，请修复：\n{report}"
             return ""
         except Exception:
             return ""
 
-
-    async def _ensure_lsp_initialized(self) -> Optional[Any]:
-        """
-        确保 LSP 客户端已初始化
-        
-        延迟初始化模式：首次调用时启动 LSP 服务器。
-        后续调用复用已初始化的客户端。
-        
-        Returns:
-            LspClient 实例，或 None（初始化失败）
-        """
-        global _lsp_client, _lsp_initialized
-        
-        if _lsp_initialized and _lsp_client and _lsp_client.is_initialized:
-            return _lsp_client
-        
+    async def _ensure_lsp_initialized(self, file_path: Optional[str] = None) -> Optional[Any]:
+        """按当前项目（及可选文件路径对应的语言）获取或初始化 LspClient。"""
         try:
-            from ..lsp_client import get_lsp_client
-            
-            _lsp_client = get_lsp_client()
-            
-            if not _lsp_client.is_initialized:
-                # 使用当前项目路径作为 LSP 根目录
-                project_path = self._current_project_path
-                if not os.path.isabs(project_path):
-                    project_path = os.path.abspath(project_path)
-                
-                success = await _lsp_client.initialize(project_path)
-                if not success:
-                    logger.warning(
-                        f"[ToolExecutor] LSP initialization failed for {project_path}. "
-                        f"Install pyright (npm install -g pyright) or jedi-language-server (pip install jedi-language-server)"
-                    )
-                    _lsp_initialized = True  # 标记已尝试，避免反复重试
-                    return None
-                
-                logger.info(
-                    f"[ToolExecutor] LSP initialized: {_lsp_client._state.server_display_name} "
-                    f"(PID={_lsp_client._process.pid if _lsp_client._process else 'unknown'})"
-                )
-            
-            _lsp_initialized = True
-            return _lsp_client
-            
-        except ImportError as e:
-            logger.error(f"[ToolExecutor] LSP client module not available: {e}")
-            _lsp_initialized = True  # 标记已尝试
-            return None
+            from ..lsp_client import get_lsp_manager
+            project_path = self._current_project_path
+            if not os.path.isabs(project_path):
+                project_path = os.path.abspath(project_path)
+            manager = get_lsp_manager()
+            if file_path:
+                return await manager.get_client_for_file(project_path, file_path)
+            clients = await manager.ensure_project_clients(project_path)
+            return clients[0] if clients else None
         except Exception as e:
             logger.error(f"[ToolExecutor] Failed to initialize LSP client: {e}")
-            _lsp_initialized = True
             return None
+
+    async def _resolve_file_and_client(
+        self, file_path: str
+    ) -> tuple[Optional[str], Optional[Any], Optional[str]]:
+        """解析文件路径并获取对应语言的 LspClient，失败时返回可读错误。"""
+        resolved = self._resolve_lsp_file_path(file_path)
+        if not resolved:
+            return None, None, f"Error: 文件不存在或不是有效文件: {file_path}"
+
+        from ..lsp_client import get_language_group_for_file
+        lang = get_language_group_for_file(resolved)
+        if not lang:
+            ext = os.path.splitext(resolved)[1] or os.path.basename(resolved)
+            return resolved, None, f"Error: 暂不支持该文件类型的 LSP 分析: {ext}"
+
+        client = await self._ensure_lsp_initialized(resolved)
+        if not client:
+            return resolved, None, self._lsp_not_available_message(language_group=lang)
+        return resolved, client, None
 
 
     def _resolve_lsp_file_path(self, file_path: str) -> Optional[str]:
@@ -134,6 +111,7 @@ class LspToolsMixin:
         line: int = 0,
         character: int = 0,
         query: str = "",
+        severity: str = "all",
     ) -> str:
         """Unified LSP code intelligence dispatcher."""
         act = (action or "").strip()
@@ -141,6 +119,7 @@ class LspToolsMixin:
             return "Error: action is required"
 
         dispatch = {
+            "diagnostics": lambda: self._tool_lsp_diagnostics(file_path, severity),
             "go_to_definition": lambda: self._tool_lsp_go_to_definition(file_path, line, character),
             "find_references": lambda: self._tool_lsp_find_references(file_path, line, character),
             "hover": lambda: self._tool_lsp_hover(file_path, line, character),
@@ -157,21 +136,77 @@ class LspToolsMixin:
             return f"Error: unknown lsp action '{act}'. Valid actions: {valid}"
         return await fn()
 
+    async def _tool_lsp_diagnostics(
+        self, file_path: str = "", severity: str = "all"
+    ) -> str:
+        """LSP: 主动查询单文件或已激活工作区缓存的诊断报错。"""
+        sev_norm = (severity or "all").strip().lower()
+        if sev_norm not in ("all", "error"):
+            return f"Error: invalid severity '{severity}'. Expected 'all' or 'error'."
+        include_warnings = sev_norm != "error"
+
+        if file_path:
+            resolved, client, err = await self._resolve_file_and_client(file_path)
+            if err:
+                return err
+            try:
+                await client.touch_file(resolved)
+                diagnostics = await client.wait_for_diagnostics(resolved, timeout=3.0)
+                from ..lsp_client import uri_to_relative_path, path_to_uri
+                rel_path = uri_to_relative_path(path_to_uri(resolved), self._current_project_path)
+                report = client.report_diagnostics(
+                    rel_path, diagnostics, include_warnings=include_warnings
+                )
+                server_name = client.get_state().server_display_name or client.language_group
+                if not report:
+                    return f"未发现诊断问题（{rel_path}，{server_name}）。"
+                return f"诊断结果 ({server_name}):\n{report}"
+            except ConnectionError as e:
+                return f"Error: LSP 服务器未连接: {e}"
+            except asyncio.TimeoutError:
+                return "Error: LSP 请求超时"
+            except Exception as e:
+                return f"Error: LSP diagnostics 失败: {e}"
+
+        from ..lsp_client import get_lsp_manager, uri_to_relative_path, path_to_uri
+        clients = await get_lsp_manager().ensure_project_clients(self._current_project_path)
+        if not clients:
+            return self._lsp_not_available_message()
+
+        reports: List[str] = []
+        for client in clients:
+            all_diags = client.get_all_diagnostics()
+            for diag_path, diags in sorted(all_diags.items()):
+                rel_path = uri_to_relative_path(path_to_uri(diag_path), self._current_project_path)
+                report = client.report_diagnostics(
+                    rel_path, diags, include_warnings=include_warnings
+                )
+                if report:
+                    reports.append(report)
+
+        if not reports:
+            servers = ", ".join(
+                c.get_state().server_display_name or c.language_group for c in clients
+            )
+            return (
+                f"当前工作区缓存中未发现诊断问题（已加载: {servers}）。\n"
+                f"注：未传 file_path 时仅汇总语言服务器已打开/分析过的文件；如需强制检查指定文件，请传入 file_path。"
+            )
+        return (
+            "\n\n".join(reports)
+            + "\n\n（注：工作区汇总来自当前已加载语言服务器分析过的文件；如需刷新单文件请传入 file_path。）"
+        )
+
     async def _tool_lsp_go_to_definition(
         self, file_path: str, line: int, character: int
     ) -> str:
         """LSP: 跳转到定义"""
-        resolved = self._resolve_lsp_file_path(file_path)
-        if not resolved:
-            return f"Error: 文件不存在或不是有效文件: {file_path}"
-        
         if line <= 0 or character <= 0:
             return "Error: line 和 character 必须大于 0"
-        
-        client = await self._ensure_lsp_initialized()
-        if not client:
-            return self._lsp_not_available_message()
-        
+        resolved, client, err = await self._resolve_file_and_client(file_path)
+        if err:
+            return err
+
         try:
             locations = await client.go_to_definition(resolved, line, character)
             return self._format_lsp_locations("定义", locations, self._current_project_path)
@@ -182,22 +217,16 @@ class LspToolsMixin:
         except Exception as e:
             return f"Error: LSP go_to_definition 失败: {e}"
 
-
     async def _tool_lsp_find_references(
         self, file_path: str, line: int, character: int
     ) -> str:
         """LSP: 查找引用"""
-        resolved = self._resolve_lsp_file_path(file_path)
-        if not resolved:
-            return f"Error: 文件不存在或不是有效文件: {file_path}"
-        
         if line <= 0 or character <= 0:
             return "Error: line 和 character 必须大于 0"
-        
-        client = await self._ensure_lsp_initialized()
-        if not client:
-            return self._lsp_not_available_message()
-        
+        resolved, client, err = await self._resolve_file_and_client(file_path)
+        if err:
+            return err
+
         try:
             locations = await client.find_references(resolved, line, character)
             return self._format_lsp_locations("引用", locations, self._current_project_path)
@@ -208,28 +237,21 @@ class LspToolsMixin:
         except Exception as e:
             return f"Error: LSP find_references 失败: {e}"
 
-
     async def _tool_lsp_hover(
         self, file_path: str, line: int, character: int
     ) -> str:
         """LSP: 悬停信息"""
-        resolved = self._resolve_lsp_file_path(file_path)
-        if not resolved:
-            return f"Error: 文件不存在或不是有效文件: {file_path}"
-        
         if line <= 0 or character <= 0:
             return "Error: line 和 character 必须大于 0"
-        
-        client = await self._ensure_lsp_initialized()
-        if not client:
-            return self._lsp_not_available_message()
-        
+        resolved, client, err = await self._resolve_file_and_client(file_path)
+        if err:
+            return err
+
         try:
             text = await client.hover(resolved, line, character)
             if text:
                 return f"Hover 信息 ({os.path.basename(resolved)}:{line}:{character}):\n\n{text}"
-            else:
-                return f"该位置 ({os.path.basename(resolved)}:{line}:{character}) 没有可用的悬停信息。可能光标不处于任何符号上，或 LSP 服务器尚未完成索引。"
+            return f"该位置 ({os.path.basename(resolved)}:{line}:{character}) 没有可用的悬停信息。可能光标不处于任何符号上，或 LSP 服务器尚未完成索引。"
         except ConnectionError as e:
             return f"Error: LSP 服务器未连接: {e}"
         except asyncio.TimeoutError:
@@ -237,24 +259,19 @@ class LspToolsMixin:
         except Exception as e:
             return f"Error: LSP hover 失败: {e}"
 
-
     async def _tool_lsp_document_symbol(
         self, file_path: str
     ) -> str:
         """LSP: 文档符号"""
-        resolved = self._resolve_lsp_file_path(file_path)
-        if not resolved:
-            return f"Error: 文件不存在或不是有效文件: {file_path}"
-        
-        client = await self._ensure_lsp_initialized()
-        if not client:
-            return self._lsp_not_available_message()
-        
+        resolved, client, err = await self._resolve_file_and_client(file_path)
+        if err:
+            return err
+
         try:
             symbols = await client.document_symbol(resolved)
             if not symbols:
                 return f"文件 {os.path.basename(resolved)} 中没有找到符号。可能文件为空或 LSP 服务器尚未完成索引。"
-            
+
             return self._format_lsp_symbols("文档符号", symbols, self._current_project_path)
         except ConnectionError as e:
             return f"Error: LSP 服务器未连接: {e}"
@@ -263,51 +280,52 @@ class LspToolsMixin:
         except Exception as e:
             return f"Error: LSP document_symbol 失败: {e}"
 
-
     async def _tool_lsp_workspace_symbol(
         self, query: str
     ) -> str:
-        """LSP: 工作区符号搜索"""
-        client = await self._ensure_lsp_initialized()
-        if not client:
+        """LSP: 工作区符号搜索（聚合当前项目所有已激活语言服务器）。"""
+        from ..lsp_client import get_lsp_manager
+        clients = await get_lsp_manager().ensure_project_clients(self._current_project_path)
+        if not clients:
             return self._lsp_not_available_message()
-        
-        try:
-            symbols = await client.workspace_symbol(query)
-            if not symbols:
-                if query:
-                    return f"在项目中未找到匹配 '{query}' 的符号。"
-                else:
-                    return "项目中未找到任何符号。可能 LSP 服务器尚未完成项目索引。"
-            
-            return self._format_lsp_symbols(
-                "工作区符号搜索" + (f" (查询: '{query}')" if query else ""),
-                symbols,
-                self._current_project_path
-            )
-        except ConnectionError as e:
-            return f"Error: LSP 服务器未连接: {e}"
-        except asyncio.TimeoutError:
-            return "Error: LSP 请求超时"
-        except Exception as e:
-            return f"Error: LSP workspace_symbol 失败: {e}"
 
+        all_symbols: List[Any] = []
+        last_error: Optional[str] = None
+        for client in clients:
+            try:
+                syms = await client.workspace_symbol(query)
+                if syms:
+                    all_symbols.extend(syms)
+            except ConnectionError as e:
+                last_error = f"Error: LSP 服务器未连接: {e}"
+            except asyncio.TimeoutError:
+                last_error = "Error: LSP 请求超时"
+            except Exception as e:
+                last_error = f"Error: LSP workspace_symbol 失败: {e}"
+
+        if not all_symbols:
+            if last_error:
+                return last_error
+            if query:
+                return f"在项目中未找到匹配 '{query}' 的符号。"
+            return "项目中未找到任何符号。可能 LSP 服务器尚未完成项目索引。"
+
+        return self._format_lsp_symbols(
+            "工作区符号搜索" + (f" (查询: '{query}')" if query else ""),
+            all_symbols,
+            self._current_project_path,
+        )
 
     async def _tool_lsp_go_to_implementation(
         self, file_path: str, line: int, character: int
     ) -> str:
         """LSP: 跳转到实现"""
-        resolved = self._resolve_lsp_file_path(file_path)
-        if not resolved:
-            return f"Error: 文件不存在或不是有效文件: {file_path}"
-        
         if line <= 0 or character <= 0:
             return "Error: line 和 character 必须大于 0"
-        
-        client = await self._ensure_lsp_initialized()
-        if not client:
-            return self._lsp_not_available_message()
-        
+        resolved, client, err = await self._resolve_file_and_client(file_path)
+        if err:
+            return err
+
         try:
             locations = await client.go_to_implementation(resolved, line, character)
             return self._format_lsp_locations("实现", locations, self._current_project_path)
@@ -318,27 +336,21 @@ class LspToolsMixin:
         except Exception as e:
             return f"Error: LSP go_to_implementation 失败: {e}"
 
-
     async def _tool_lsp_prepare_call_hierarchy(
         self, file_path: str, line: int, character: int
     ) -> str:
         """LSP: 准备调用层次"""
-        resolved = self._resolve_lsp_file_path(file_path)
-        if not resolved:
-            return f"Error: 文件不存在或不是有效文件: {file_path}"
-        
         if line <= 0 or character <= 0:
             return "Error: line 和 character 必须大于 0"
-        
-        client = await self._ensure_lsp_initialized()
-        if not client:
-            return self._lsp_not_available_message()
-        
+        resolved, client, err = await self._resolve_file_and_client(file_path)
+        if err:
+            return err
+
         try:
             items = await client.prepare_call_hierarchy(resolved, line, character)
             if not items:
                 return f"该位置 ({os.path.basename(resolved)}:{line}:{character}) 没有可用的调用层次。可能光标不处于函数/方法上。"
-            
+
             return self._format_lsp_call_hierarchy_items("调用层次入口", items, self._current_project_path)
         except ConnectionError as e:
             return f"Error: LSP 服务器未连接: {e}"
@@ -347,27 +359,21 @@ class LspToolsMixin:
         except Exception as e:
             return f"Error: LSP prepare_call_hierarchy 失败: {e}"
 
-
     async def _tool_lsp_incoming_calls(
         self, file_path: str, line: int, character: int
     ) -> str:
         """LSP: 传入调用"""
-        resolved = self._resolve_lsp_file_path(file_path)
-        if not resolved:
-            return f"Error: 文件不存在或不是有效文件: {file_path}"
-        
         if line <= 0 or character <= 0:
             return "Error: line 和 character 必须大于 0"
-        
-        client = await self._ensure_lsp_initialized()
-        if not client:
-            return self._lsp_not_available_message()
-        
+        resolved, client, err = await self._resolve_file_and_client(file_path)
+        if err:
+            return err
+
         try:
             calls = await client.incoming_calls(resolved, line, character)
             if not calls:
                 return "未找到传入调用（没有其他函数调用此函数）。"
-            
+
             return self._format_lsp_call_hierarchy_calls("传入调用", calls, self._current_project_path, direction="incoming")
         except ConnectionError as e:
             return f"Error: LSP 服务器未连接: {e}"
@@ -376,27 +382,21 @@ class LspToolsMixin:
         except Exception as e:
             return f"Error: LSP incoming_calls 失败: {e}"
 
-
     async def _tool_lsp_outgoing_calls(
         self, file_path: str, line: int, character: int
     ) -> str:
         """LSP: 传出调用"""
-        resolved = self._resolve_lsp_file_path(file_path)
-        if not resolved:
-            return f"Error: 文件不存在或不是有效文件: {file_path}"
-        
         if line <= 0 or character <= 0:
             return "Error: line 和 character 必须大于 0"
-        
-        client = await self._ensure_lsp_initialized()
-        if not client:
-            return self._lsp_not_available_message()
-        
+        resolved, client, err = await self._resolve_file_and_client(file_path)
+        if err:
+            return err
+
         try:
             calls = await client.outgoing_calls(resolved, line, character)
             if not calls:
                 return "未找到传出调用（此函数不调用任何其他函数）。"
-            
+
             return self._format_lsp_call_hierarchy_calls("传出调用", calls, self._current_project_path, direction="outgoing")
         except ConnectionError as e:
             return f"Error: LSP 服务器未连接: {e}"
@@ -405,17 +405,19 @@ class LspToolsMixin:
         except Exception as e:
             return f"Error: LSP outgoing_calls 失败: {e}"
 
-
-    def _lsp_not_available_message(self) -> str:
+    def _lsp_not_available_message(self, language_group: Optional[str] = None) -> str:
         """LSP 不可用时的提示消息"""
-        return (
-            "LSP 服务器不可用。\n\n"
-            "请安装以下任一 LSP 服务器：\n"
-            "1. Pyright（推荐，功能最全面）: npm install -g pyright\n"
-            "2. Jedi Language Server: pip install jedi-language-server\n"
-            "3. Python LSP Server: pip install python-lsp-server\n\n"
-            "安装后重新启动对话即可使用 LSP 功能。"
-        )
+        hints = {
+            "python": "Python: npm install -g pyright 或 pip install jedi-language-server",
+            "typescript": "TypeScript/JS: npm install -g @vtsls/language-server 或 typescript-language-server",
+            "rust": "Rust: rustup component add rust-analyzer",
+            "go": "Go: go install golang.org/x/tools/gopls@latest",
+            "cpp": "C/C++: 安装 LLVM/clangd 并确保 clangd 在 PATH 中",
+        }
+        if language_group and language_group in hints:
+            return f"{language_group} 的 LSP 服务器不可用。\n\n请安装对应语言服务器:\n  {hints[language_group]}"
+        all_hints = "\n".join(f"- {v}" for v in hints.values())
+        return f"LSP 服务器不可用。\n\n请安装对应语言的 LSP 服务器：\n{all_hints}"
 
 
     def _format_lsp_locations(

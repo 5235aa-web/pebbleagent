@@ -8,7 +8,7 @@ Query State Machine - 查询状态机（事件与上下文类型）
 
 from dataclasses import dataclass, field
 from typing import (
-    Dict, Any, List, Optional, Callable, Awaitable
+    Dict, Any, List, Optional, Callable, Awaitable, Tuple
 )
 import time
 import asyncio
@@ -83,3 +83,11 @@ class ToolExecutionContext:
     current_tool_id: Optional[str] = None
     # 工具产出的多模态图片附件（如 browser_screenshot），由 ToolCycle 注入本轮上下文
     pending_images: List[Dict[str, Any]] = field(default_factory=list)
+    # 子代理委派上下文：嵌套深度、子代理禁用工具、继承的模型/推理配置与事件回调
+    subagent_depth: int = 0
+    denied_tools: Tuple[str, ...] = ()
+    parent_llm_config: Dict[str, Any] = field(default_factory=dict)
+    parent_model: str = ""
+    parent_thinking_enabled: Optional[bool] = None
+    parent_reasoning_effort: Optional[str] = None
+    subagent_event_callback: Optional[Callable[[Dict[str, Any]], Awaitable[None]]] = None

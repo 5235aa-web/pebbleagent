@@ -99,6 +99,7 @@ class PermissionManager:
         "list_skills", "load_skill",
         "fetch_url",
         "lsp",
+        "subagent",
     }
 
     # 统一 `browser` 工具在 readonly 模式下仅放行只读 action
@@ -107,10 +108,13 @@ class PermissionManager:
         "screenshot", "scroll", "wait", "back", "tabs",
     }
 
+    # 统一 `bg_process` 工具在 readonly/manual 模式下仅放行只读查看动作（list / output）
+    READONLY_BG_PROCESS_ACTIONS = {"list", "output"}
+
     # 需要拦截敏感目标的读类工具（参数里带具体文件或目录路径）
     READ_TARGET_TOOLS = {
         "read_file", "ls",
-        "grep", "glob", "lsp",
+        "grep", "glob", "lsp", "subagent",
     }
 
     # 工具面已被 YAML 白名单锁死的 agent：权限模式对其不生效，按 auto 处理
@@ -122,7 +126,7 @@ class PermissionManager:
     # 默认放行的工具
     DEFAULT_ALLOW = [
         "read_file", "ls",
-        "grep", "glob", "lsp",
+        "grep", "glob", "lsp", "subagent",
         "git_status", "git_log", "git_diff",
         "todo_write",
         "list_skills", "load_skill",
@@ -275,7 +279,12 @@ class PermissionManager:
 
     def _is_process_kill_command(self, tool_name: str, content: Optional[str]) -> bool:
         """Detect process termination commands so manual mode always confirms them."""
-        if not content or tool_name not in ("powershell", "execute_code"):
+        if not content:
+            return False
+        if tool_name == "bg_process":
+            action = content.split(":", 1)[0].strip().lower()
+            return action == "kill"
+        if tool_name not in ("powershell", "execute_code"):
             return False
         return bool(re.search(
             r"\b(taskkill|Stop-Process|kill|pkill|killall)\b",
@@ -311,6 +320,9 @@ class PermissionManager:
         if tool_name == "browser":
             action = (content or "").split(":", 1)[0].strip().lower()
             return action in self.READONLY_BROWSER_ACTIONS
+        if tool_name == "bg_process":
+            action = (content or "").split(":", 1)[0].strip().lower()
+            return action in self.READONLY_BG_PROCESS_ACTIONS
         return False
 
     async def check_permission(
@@ -373,6 +385,9 @@ class PermissionManager:
                     target=target or content or "",
                     reason=reason,
                 )
+
+        if tool_name == "bg_process" and self._is_readonly_allowed(tool_name, content):
+            return True, "read-only background process inspection"
 
         for rule in self.context.allow_rules:
             if self._match_rule(rule, tool_name, content):
@@ -437,6 +452,8 @@ class PermissionManager:
         for rule in self.context.ask_rules:
             if self._match_rule(rule, tool_name, content):
                 return False, "requires user confirmation"
+        if tool_name == "bg_process" and self._is_readonly_allowed(tool_name, content):
+            return True, "read-only background process inspection"
         for rule in self.context.allow_rules:
             if self._match_rule(rule, tool_name, content):
                 if self._is_inline_code_exec(tool_name, content):
@@ -473,6 +490,7 @@ class PermissionManager:
             "move_file": PermissionType.FILE_WRITE,
             "execute_code": PermissionType.EXEC_COMMAND,
             "powershell": PermissionType.EXEC_COMMAND,
+            "bg_process": PermissionType.EXEC_COMMAND,
             "browser": PermissionType.NETWORK_FETCH,
             "browser_download": PermissionType.NETWORK_FETCH,
             "fetch_url": PermissionType.NETWORK_FETCH,

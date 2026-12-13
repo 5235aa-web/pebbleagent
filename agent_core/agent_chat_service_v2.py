@@ -35,7 +35,7 @@ from openai import AsyncOpenAI
 
 
 from .agent_loader import get_cached_agent, filter_tools_for_agent, list_available_agents_from_yaml
-from .llm_client import apply_reasoning_mode, build_default_headers, keep_max_effort, normalize_base_url, provider_ready, shaping_from_provider
+from .llm_client import apply_reasoning_mode, build_default_headers, keep_max_effort, normalize_base_url, provider_ready, resolve_model_thinking, shaping_from_provider
 from .safe_json import ensure_valid_json_arguments
 from .context_compressor import (
     # Token 计数（tiktoken + 中英文比例降级）
@@ -862,18 +862,26 @@ class AgentChatServiceV2:
                         active_idx = 0
                     active_provider = providers[active_idx]
                     agent_def = get_cached_agent(agent_name)
+                    agent_override = self._load_agent_model_config(agent_name) or {}
+                    preferred_provider_id = str(agent_override.get("provider_id") or "").strip()
                     resolved_model = self._resolve_agent_model(agent_name, requested_model, agent_def) if agent_def else requested_model
                     resolved_model = str(resolved_model or "").strip()
 
-                    # Prefer the active provider only when it owns the resolved
-                    # model. Otherwise the provider that owns that model wins,
-                    # preserving per-agent bindings (chat_agent -> deepseek)
-                    # while duplicate model ids resolve to the active card.
+                    # Prefer an explicit per-agent provider binding (when the provider is
+                    # ready and owns the model), then active provider, then any ready
+                    # provider that owns the model.
                     active_models = [str(m).strip() for m in (active_provider.get('models') or []) if str(m).strip()]
                     selected_provider = None
-                    if resolved_model and provider_ready(active_provider) and resolved_model in active_models:
+                    if not requested_model and preferred_provider_id and resolved_model:
+                        for provider in providers:
+                            if str(provider.get('id') or '').strip() == preferred_provider_id and provider_ready(provider):
+                                provider_models = [str(m).strip() for m in (provider.get('models') or []) if str(m).strip()]
+                                if resolved_model in provider_models:
+                                    selected_provider = provider
+                                    break
+                    if selected_provider is None and resolved_model and provider_ready(active_provider) and resolved_model in active_models:
                         selected_provider = active_provider
-                    elif resolved_model:
+                    elif selected_provider is None and resolved_model:
                         for provider in providers:
                             provider_models = [str(m).strip() for m in (provider.get('models') or []) if str(m).strip()]
                             if resolved_model in provider_models and provider_ready(provider):
@@ -895,6 +903,7 @@ class AgentChatServiceV2:
                     else:
                         final_model = resolved_model or 'gpt-4'
 
+                    thinking_enabled, reasoning_effort = resolve_model_thinking(selected_provider, final_model)
                     base_url = normalize_base_url(selected_provider.get('baseUrl', '') or os.getenv("OPENAI_BASE_URL", "http://localhost:8080/v1"))
                     return {
                         'api_key': selected_provider.get('apiKey') or os.getenv("OPENAI_API_KEY", "local-dev-key"),
@@ -903,6 +912,8 @@ class AgentChatServiceV2:
                         'provider': selected_provider.get('provider'),
                         'temperature': selected_provider.get('temperature'),
                         'top_p': selected_provider.get('topP'),
+                        'thinking_enabled': thinking_enabled,
+                        'reasoning_effort': reasoning_effort,
                         # Request shaping (headers / reasoning mode / max tier) must
                         # travel with the provider the model belongs to.
                         **shaping_from_provider(selected_provider),
@@ -1481,6 +1492,10 @@ class AgentChatServiceV2:
                     user_message_id=user_message_id,
                     tool_executions=tool_executions,
                     pending_todo_events=pending_todo_events,
+                    llm_config=state.llm_config,
+                    use_model=use_model,
+                    thinking_enabled=final_thinking_enabled,
+                    reasoning_effort=final_reasoning_effort,
                 )
                 async for ev in cycle.prepare(tool_calls):
                     yield ev

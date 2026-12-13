@@ -355,6 +355,15 @@ TOOL_PERMISSION_MAPPING: Dict[str, Tuple[str, Callable[[Dict[str, Any]], str], b
     # ==================== 代码执行 ====================
     "execute_code": ("EXEC_COMMAND", lambda a: a.get("code", ""), False),
     "powershell": ("EXEC_COMMAND", lambda a: a.get("command", ""), False),
+    "bg_process": (
+        "EXEC_COMMAND",
+        lambda a: (
+            f"{str(a.get('action') or '').strip().lower()}:{a.get('task_id', '')}"
+            if a.get("task_id")
+            else str(a.get("action") or "").strip().lower()
+        ),
+        False,
+    ),
     
     # ==================== 文件操作（需要路径边界检查） ====================
     "read_file": ("FILE_READ", lambda a: a.get("file_path", "") or a.get("path", ""), True),
@@ -419,6 +428,9 @@ TOOL_PERMISSION_MAPPING: Dict[str, Tuple[str, Callable[[Dict[str, Any]], str], b
     
     # ==================== LSP 代码智能（只读文件访问，需要路径边界检查） ====================
     "lsp": ("FILE_READ", lambda a: a.get("file_path", ""), True),
+
+    # ==================== 只读子代理委派（子工具单独经 PermissionEnforcer 校验） ====================
+    "subagent": ("", lambda a: "", False),
 }
 
 # 工具别名映射（兼容不同命名）

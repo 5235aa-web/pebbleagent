@@ -25,6 +25,7 @@ from .tool_impl.system import SystemToolsMixin
 from .tool_impl.workspace import WorkspaceToolsMixin
 from .tool_impl.lsp import LspToolsMixin
 from .tool_impl.mcp_bridge import McpToolsMixin
+from .tool_impl.subagent import SubagentToolsMixin
 from .tool_impl.registry import TOOL_HANDLERS
 
 logger = logging.getLogger(__name__)
@@ -42,6 +43,7 @@ class AgentToolExecutorImpl(
     WorkspaceToolsMixin,
     LspToolsMixin,
     McpToolsMixin,
+    SubagentToolsMixin,
     ToolExecutor,
 ):
     """
@@ -107,7 +109,10 @@ class AgentToolExecutorImpl(
         # ==================== Agent 工具策略检查（enforce 白名单/黑名单） ====================
         # 即使 LLM 幻觉调用了未注入 schema 的工具，也在执行入口被拒绝
         agent_name = context.agent_name if context else ""
-        policy_denied = check_agent_tool_policy(agent_name, tool_name)
+        denied_tools = getattr(context, "denied_tools", ()) if context else ()
+        if context and getattr(context, "subagent_depth", 0) >= 1 and tool_name == "subagent":
+            return "Error: Subagent nesting is not allowed (max depth = 1)."
+        policy_denied = check_agent_tool_policy(agent_name, tool_name, denied_tools=denied_tools)
         if policy_denied:
             logger.warning(f"[ToolExecutor] Agent tool policy denied for {tool_name}: {policy_denied}")
             return f"Error: {policy_denied}"

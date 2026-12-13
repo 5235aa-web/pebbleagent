@@ -17,6 +17,8 @@ behavior:
 tools:
   enforce: true
   allowed: []
+  deny_tools_for_children:
+    - subagent
 
 # System prompt file reference
 system_prompt_file: code_agent_prompt.md

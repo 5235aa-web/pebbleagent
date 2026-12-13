@@ -369,6 +369,49 @@ export interface LlmAgent {
   current: boolean
 }
 
+export type SubagentName = 'explore' | 'code_review'
+
+export const SUBAGENT_NAMES: ReadonlyArray<SubagentName> = ['explore', 'code_review']
+
+export interface SubagentModelBinding {
+  mode: 'inherit' | 'custom'
+  model: string
+  providerId: string
+  providerName: string
+  ready: boolean
+}
+
+export function defaultSubagentModels(): Record<SubagentName, SubagentModelBinding> {
+  return {
+    explore: { mode: 'inherit', model: '', providerId: '', providerName: '', ready: true },
+    code_review: { mode: 'inherit', model: '', providerId: '', providerName: '', ready: true }
+  }
+}
+
+export function subagentBindingFromWire(raw: unknown): SubagentModelBinding {
+  const row = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+  const model = typeof row.model === 'string' ? row.model.trim() : ''
+  const mode = row.mode === 'custom' && model ? 'custom' : 'inherit'
+  return {
+    mode,
+    model: mode === 'custom' ? model : '',
+    providerId: mode === 'custom' && typeof row.providerId === 'string' ? row.providerId.trim() : '',
+    providerName: mode === 'custom' && typeof row.providerName === 'string' ? row.providerName.trim() : '',
+    ready: typeof row.ready === 'boolean' ? Boolean(row.ready) : true
+  }
+}
+
+export function applySubagentModelsFromWire(raw: unknown): void {
+  const base = defaultSubagentModels()
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+  for (const name of SUBAGENT_NAMES) {
+    if (obj[name] !== undefined) {
+      base[name] = subagentBindingFromWire(obj[name])
+    }
+    llm.subagentModels[name] = base[name]
+  }
+}
+
 export type ThinkingLevel = 'off' | 'low' | 'medium' | 'high' | 'max'
 
 export const THINKING_LEVELS: ReadonlyArray<{ key: ThinkingLevel; label: string }> = [
@@ -456,6 +499,7 @@ export const llm = reactive({
   maxEffort: 'downgrade',
   sessionHeader: '',
   extraHeaders: '{}',
+  subagentModels: defaultSubagentModels(),
   /** False until model.options answers, so the pane can keep its prototype look. */
   loaded: false
 })

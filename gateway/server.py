@@ -1123,10 +1123,25 @@ def handle_prompt_submit(
     user_msg_id, user_msg_uuid = _session_store.add_user_message(sid, text)
 
     async def run():
-        from agent_core.state.tool_runtime import register_output_sink, unregister_output_sink
+        from agent_core.state.tool_runtime import (
+            register_output_sink,
+            register_subagent_sink,
+            register_usage_sink,
+            unregister_output_sink,
+            unregister_subagent_sink,
+            unregister_usage_sink,
+        )
         register_output_sink(
             sid,
             lambda tool_id, chunk: write_event("tool.output", {"tool_id": tool_id, "chunk": chunk}),
+        )
+        register_subagent_sink(
+            sid,
+            lambda payload: write_event("subagent.event", payload),
+        )
+        register_usage_sink(
+            sid,
+            lambda payload: write_event("message.usage", payload),
         )
         # 累积量必须在 try 之前初始化：流建立之前就可能抛错，异常分支仍要能
         # 安全取到已生成内容，并据此补写一条 interrupted 消息。
@@ -1353,6 +1368,8 @@ def handle_prompt_submit(
             })
         finally:
             unregister_output_sink(sid)
+            unregister_subagent_sink(sid)
+            unregister_usage_sink(sid)
 
     if _ws_loop:
         future = asyncio.run_coroutine_threadsafe(run(), _ws_loop)

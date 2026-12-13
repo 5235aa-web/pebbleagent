@@ -196,7 +196,7 @@ watch(
 import { permissions, plan, sessions, sessionState, projects, setCatalog, catalog, bucketFor, selectSession, type Session, type SessionGroup } from './store'
 import { forwardState, exitForwardMode } from './forward'
 import { parseForwardedPayload } from './forwarded'
-import { usage, files, mcp, ledger, context, llm, notes, pairing, search, image, setExchangeRate, isOpenCodeProvider, isProviderReady, resolveModelThinking, type BillRow, type ClarifyQuestion, type ClarifyAnswer, type LlmProvider, type ModelThinkingConfig, type ThinkingLevel } from './panels'
+import { usage, files, mcp, ledger, context, llm, notes, pairing, search, image, setExchangeRate, isOpenCodeProvider, isProviderReady, resolveModelThinking, applySubagentModelsFromWire, type BillRow, type ClarifyQuestion, type ClarifyAnswer, type LlmProvider, type ModelThinkingConfig, type SubagentName, type ThinkingLevel } from './panels'
 import type { StreamItem } from './stream'
 import { renderUserBubble, nowClock, nowStamp, clockOf, escapeHtml, type AttachmentView, type ToolCallView, type ToolState } from './render'
 import { markPreviewChanged, mergePreviewComments, clearComments } from './preview'
@@ -208,6 +208,15 @@ import {
   resetTerminalState,
   setTerminalStopping
 } from './terminal'
+import {
+  clearSubagentStopping,
+  loadSubagentHistory,
+  onSubagentEvent,
+  removeSubagentRun,
+  resetSubagentState,
+  setSubagentStopping,
+  subagentState
+} from './subagentViewer'
 import { fileSize as byteLabel, type WireAttachment } from './fileDrop'
 import { nextTick, reactive, watch } from 'vue'
 import { LiveBuilder, splitBlocks, type Block } from './blocks'
@@ -567,6 +576,11 @@ function onEvent(ev: GatewayEvent) {
       const id = String(p.tool_id ?? '')
       const chunk = String(p.chunk ?? '')
       if (id && chunk) appendTerminalOutput(id, chunk)
+      return
+    }
+
+    case 'subagent.event': {
+      onSubagentEvent(p)
       return
     }
 
@@ -1354,12 +1368,20 @@ export async function loadSession(sessionId: string): Promise<void> {
     sessionState.messageCount = restored.filter(isConversationRow).length
     live = null
     resetTerminalState()
+    resetSubagentState()
     resetSessionUsage()
     replaceStream(buildHistory(restored))
     /* Tool calls live inside block arrays now, not as standalone `role: 'tool'`
        rows, so counting message rows under-reported the session total. */
     syncToolCalls()
     void refreshPanes()
+    void gateway.request<{ runs?: Array<Record<string, unknown>> }>('session.subagents', { session_id: sid })
+      .then(res => {
+        if ((streamState.sessionId || sessionState.activeId) === sid && Array.isArray(res?.runs)) {
+          loadSubagentHistory(res.runs)
+        }
+      })
+      .catch(() => {})
     // A question the agent is still waiting on has no local copy after a
     // reconnect, so ask the gateway for it.
     void pullClarify()
@@ -1435,6 +1457,7 @@ export async function deleteSession(id: string): Promise<boolean> {
       streamState.sessionId = null
       live = null
       resetTerminalState()
+      resetSubagentState()
       resetSessionUsage()
       clearStream()
       lastHistory = []
@@ -2362,6 +2385,7 @@ export async function refreshLlm(): Promise<void> {
     }
     if (typeof opts.currency === 'string' && opts.currency) llm.currency = opts.currency
     if (opts.pricing && typeof opts.pricing === 'object') llm.pricing = opts.pricing as typeof llm.pricing
+    applySubagentModelsFromWire(opts.subagentModels)
     llm.loaded = true
   } catch { /* keep the last good state, but never mark an unreadable pane loaded */ }
 }
@@ -2374,6 +2398,39 @@ export function switchAgent(name: string): void {
   void gateway.request<{ ok?: boolean }>('agent.switch', { name })
     .then(res => { if (res?.ok === false) void refreshLlm() })
     .catch(() => { void refreshLlm() })
+}
+
+/** Assigns a model (or `'inherit'`) to one or all built-in subagents without
+    changing the main conversation's active provider. */
+export function setSubagentModel(
+  agent: SubagentName | 'all',
+  model: string,
+  providerIndex?: number
+): Promise<boolean> {
+  if (!gateway.connected) return Promise.resolve(false)
+  const payload: Record<string, unknown> = { agent, model: model || 'inherit' }
+  if (typeof providerIndex === 'number' && model && model !== 'inherit') {
+    payload.providerIndex = providerIndex
+  }
+  return gateway.request<{ ok?: boolean; error?: string; subagentModels?: unknown }>('model.subagent.set', payload)
+    .then(res => {
+      if (res?.ok === false) {
+        notify('Subagent model not updated', res.error || 'The gateway refused the subagent model change.', 'err')
+        void refreshLlm()
+        return false
+      }
+      if (res?.subagentModels) {
+        applySubagentModelsFromWire(res.subagentModels)
+      } else {
+        void refreshLlm()
+      }
+      return true
+    })
+    .catch(e => {
+      notify('Subagent model not updated', e instanceof Error ? e.message : 'The gateway refused the subagent model change.', 'err')
+      void refreshLlm()
+      return false
+    })
 }
 
 /** Switches the model on the active provider. The backend only accepts a model
@@ -4190,6 +4247,71 @@ export async function abortToolCall(toolId: string): Promise<boolean> {
     clearTerminalStopping(id)
     const msg = error instanceof Error ? error.message : 'Abort request failed'
     toast('Interrupt failed', msg, 'err')
+    return false
+  }
+}
+
+/** Requests immediate termination of a running subagent without cancelling
+    the parent conversation turn; the backend aborts the child loop and returns
+    an English [Interrupted by user] notice back to the main agent. */
+export async function abortSubagentRun(subagentId: string, parentToolCallId: string): Promise<boolean> {
+  const sId = String(subagentId || '').trim()
+  const toolId = String(parentToolCallId || '').trim()
+  if (!sId || !toolId || !gateway.connected) return false
+  setSubagentStopping(sId, true)
+  try {
+    const res = await gateway.request<{ ok?: boolean; aborted?: boolean }>('tool.abort', {
+      tool_id: toolId,
+      session_id: streamState.sessionId
+    })
+    if (res?.aborted) {
+      toast('Subagent stopping', 'Interrupting the subagent and notifying the main agent.', 'warn')
+      return true
+    }
+    clearSubagentStopping(sId)
+    toast('Already finished', 'This subagent run is no longer running.', 'warn')
+    return false
+  } catch (error) {
+    clearSubagentStopping(sId)
+    const msg = error instanceof Error ? error.message : 'Abort request failed'
+    toast('Interrupt failed', msg, 'err')
+    return false
+  }
+}
+
+/** Deletes a completed/stopped subagent run from the viewer and clears its
+    persisted transcript file under subagents/. */
+export async function deleteSubagentRun(subagentId: string): Promise<boolean> {
+  const sId = String(subagentId || '').trim()
+  if (!sId) return false
+  const idx = subagentState.runs.findIndex(r => r.subagentId === sId)
+  if (idx < 0) return false
+  const snapshot = subagentState.runs[idx]
+  if (snapshot.status === 'running') {
+    toast('Still running', 'Stop the subagent first before deleting it.', 'warn')
+    return false
+  }
+  const prevActiveId = subagentState.activeRunId
+  removeSubagentRun(sId)
+
+  if (!gateway.connected || !streamState.sessionId) return true
+  try {
+    const res = await gateway.request<{ ok?: boolean; error?: string }>('session.subagent.delete', {
+      session_id: streamState.sessionId,
+      subagent_id: sId
+    })
+    if (res?.ok === false) {
+      subagentState.runs.splice(Math.min(idx, subagentState.runs.length), 0, snapshot)
+      subagentState.activeRunId = prevActiveId
+      toast('Delete failed', res.error || 'Could not remove persisted subagent record.', 'err')
+      return false
+    }
+    return true
+  } catch (error) {
+    subagentState.runs.splice(Math.min(idx, subagentState.runs.length), 0, snapshot)
+    subagentState.activeRunId = prevActiveId
+    const msg = error instanceof Error ? error.message : 'Delete request failed'
+    toast('Delete failed', msg, 'err')
     return false
   }
 }

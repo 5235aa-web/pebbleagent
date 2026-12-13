@@ -69,6 +69,12 @@
           :call="seg.block.call"
         />
 
+        <SubagentToolCard
+          v-else-if="seg.kind === 'subagent'"
+          :block-id="seg.block.id"
+          :call="seg.block.call"
+        />
+
         <template v-else>
           <div v-if="seg.block.kind === 'raw'" class="md">
             <p v-for="(line, i) in seg.block.paras" :key="i">{{ line }}<span v-if="seg.block.caret && streaming && seg.isLastProse && i === seg.block.paras.length - 1" class="caret"></span></p>
@@ -111,6 +117,7 @@ import { forwardState, isSelectableItem, isMessageSelected, toggleSelectMessage 
 import StreamCodeBlock from './StreamCodeBlock.vue'
 import StreamToolCard from './StreamToolCard.vue'
 import TerminalToolCard from './TerminalToolCard.vue'
+import SubagentToolCard from './SubagentToolCard.vue'
 import MermaidCard from './MermaidCard.vue'
 import SvgCard from './SvgCard.vue'
 

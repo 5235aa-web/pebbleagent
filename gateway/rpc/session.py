@@ -151,6 +151,34 @@ def handle(ctx, method):
         }
         }
 
+    if method == "session.subagents":
+        sid = params.get("session_id", "")
+        session = srv._session_store.get(sid) if sid else None
+        if not session:
+            return {"id": rid, "result": {"runs": []}}
+        project_path = srv._norm_project_path(session.get("project_path") or "")
+        try:
+            from agent_core.tool_impl.subagent import load_subagent_transcripts
+            runs = load_subagent_transcripts(sid, project_path)
+        except Exception:
+            runs = []
+        return {"id": rid, "result": {"runs": runs}}
+
+    if method == "session.subagent.delete":
+        sid = str(params.get("session_id") or "").strip()
+        subagent_id = str(params.get("subagent_id") or "").strip()
+        if not sid or not subagent_id:
+            return {"id": rid, "error": {"code": -32602, "message": "session_id and subagent_id required"}}
+        session = srv._session_store.get(sid)
+        project_path = srv._norm_project_path(session.get("project_path") or "") if session else None
+        try:
+            from agent_core.tool_impl.subagent import delete_subagent_transcript
+            deleted = delete_subagent_transcript(sid, subagent_id, project_path)
+        except Exception as e:
+            logger.warning(f"[Server] session.subagent.delete error: {e}")
+            return {"id": rid, "result": {"ok": False, "error": str(e)}}
+        return {"id": rid, "result": {"ok": True, "deleted": deleted, "subagent_id": subagent_id}}
+
     if method == "session.snapshots":
         # The Files pane lists the snapshot points this session created. Rows are
         # grouped by `snapshot_id` (one per tool call), because a single edit can
@@ -209,6 +237,11 @@ def handle(ctx, method):
             logger.info(f"[Server] Cancelled running agent before deleting session {sid}")
         ok = srv._session_store.delete(sid)
         if ok:
+            try:
+                from agent_core.state.background_processes import cleanup_session_processes
+                cleanup_session_processes(sid)
+            except Exception as e:
+                logger.warning(f"[Server] Failed to cleanup background processes for session {sid}: {e}")
             # 彻底清理 agent_chat.db：消息（含无 msg_uuid 的）+ 成本记录 + 会话行
             try:
                 from agent_core.agent_chat_history import delete_agent_conversation_full

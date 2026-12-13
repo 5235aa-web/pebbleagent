@@ -5,7 +5,7 @@ import json
 import logging
 import time
 import uuid
-from typing import Any, AsyncIterator, Dict, List
+from typing import Any, AsyncIterator, Dict, List, Optional
 
 from ..query_state_machine import ToolExecutionContext, ToolUseBlock
 from ..tool_orchestrator import ToolOrchestrator
@@ -31,6 +31,10 @@ class ToolCycle:
         user_message_id: Any,
         tool_executions: List[dict],
         pending_todo_events: List[Any],
+        llm_config: Optional[Dict[str, Any]] = None,
+        use_model: str = "",
+        thinking_enabled: Optional[bool] = None,
+        reasoning_effort: Optional[str] = None,
     ):
         self.executor = executor
         self.cancel_event = cancel_event
@@ -43,6 +47,10 @@ class ToolCycle:
         self.user_message_id = user_message_id
         self.tool_executions = tool_executions
         self.pending_todo_events = pending_todo_events
+        self.llm_config = dict(llm_config) if llm_config else {}
+        self.use_model = use_model
+        self.thinking_enabled = thinking_enabled
+        self.reasoning_effort = reasoning_effort
         self.results: Dict[str, Any] = {}
         self.interrupted = False
 
@@ -103,6 +111,10 @@ class ToolCycle:
             cancel_event=self.cancel_event,
             snapshot_session_uuid=self.conversation_uuid,
             snapshot_message_id=self.user_message_id,
+            parent_llm_config=self.llm_config,
+            parent_model=self.use_model,
+            parent_thinking_enabled=self.thinking_enabled,
+            parent_reasoning_effort=self.reasoning_effort,
         )
         self.executor.set_project_path(self.project_path)
 
@@ -210,33 +222,47 @@ class ToolCycle:
         logger.info("[ToolCycle] Tool execution completed")
 
     def _inject_pending_images(self, images: List[Dict[str, Any]]) -> None:
-        """Append captured screenshots as a multimodal user turn right after tool replies."""
-        marker = "[Browser Screenshot]"
-        # Keep at most 2 recent screenshot turns in the active loop to bound token growth.
+        """Append tool-produced images (screenshots or read_file images) as a multimodal user turn."""
+        markers = ("[Browser Screenshot]", "[Visual Attachment]")
+        # Keep at most 2 recent visual turns in the active loop to bound token growth.
         existing = [
             i for i, m in enumerate(self.messages)
             if m.get("role") == "user"
             and isinstance(m.get("content"), list)
-            and any(isinstance(b, dict) and str(b.get("text", "")).startswith(marker) for b in m["content"])
+            and any(
+                isinstance(b, dict) and str(b.get("text", "")).startswith(markers)
+                for b in m["content"]
+            )
         ]
         for old_idx in existing[:-1]:
             self.messages[old_idx] = {
                 "role": "user",
-                "content": f"{marker} (earlier screenshot omitted to save context)",
+                "content": "[Visual Attachment] (earlier image omitted to save context)",
             }
 
-        blocks: List[Dict[str, Any]] = [
-            {"type": "text", "text": f"{marker} Captured from embedded browser for visual inspection:"}
-        ]
+        sources = {img.get("source") or "browser" for img in images if img.get("base64")}
+        if sources == {"file"}:
+            header = "[Visual Attachment] Local image file(s) loaded via read_file for visual inspection:"
+        elif "file" in sources:
+            header = "[Visual Attachment] Image(s) attached from tool execution for visual inspection:"
+        else:
+            header = "[Browser Screenshot] Captured from embedded browser for visual inspection:"
+
+        blocks: List[Dict[str, Any]] = [{"type": "text", "text": header}]
         for img in images:
             b64 = img.get("base64") or ""
             mime = img.get("mime") or "image/png"
             if not b64:
                 continue
-            url = img.get("url") or ""
-            title = img.get("title") or ""
-            if url or title:
-                blocks.append({"type": "text", "text": f"Page: {title} ({url})".strip()})
+            if img.get("source") == "file":
+                fpath = img.get("file_path") or ""
+                if fpath:
+                    blocks.append({"type": "text", "text": f"File: {fpath}"})
+            else:
+                url = img.get("url") or ""
+                title = img.get("title") or ""
+                if url or title:
+                    blocks.append({"type": "text", "text": f"Page: {title} ({url})".strip()})
             blocks.append({
                 "type": "image_url",
                 "image_url": {"url": f"data:{mime};base64,{b64}"},

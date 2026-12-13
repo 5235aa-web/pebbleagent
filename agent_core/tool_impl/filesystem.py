@@ -1,6 +1,8 @@
 """Filesystem, search and repository tools."""
 
 import asyncio
+import base64
+import difflib
 import fnmatch
 import json
 import logging
@@ -10,7 +12,8 @@ import shutil
 import subprocess
 import sys
 import time
-from typing import List
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Tuple
 
 
 from ..truncation_manager import truncate_output
@@ -155,21 +158,159 @@ def _looks_like_unintended_regex(pattern: str) -> bool:
     return bool(_REGEX_META_RE.search(pattern))
 
 
-def _read_text_for_grep(filepath: str) -> str | None:
-    """Read a non-binary text file with UTF-8 / UTF-16 / GBK fallback."""
-    try:
-        with open(filepath, "rb") as f:
-            raw = f.read()
-    except OSError:
-        return None
-    if b"\x00" in raw:
-        return None
-    for enc in ("utf-8-sig", "utf-8", "gbk", "utf-16"):
+_IMAGE_MIME_BY_EXT: Dict[str, str] = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".bmp": "image/bmp",
+}
+_MAX_READ_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB
+
+
+@dataclass
+class _DecodedText:
+    """Decoded text file payload plus detected encoding and dominant line ending."""
+
+    text_lf: str
+    encoding: str
+    newline: str
+    is_binary: bool = False
+    used_replacement: bool = False
+
+
+def _detect_dominant_newline(raw_text: str) -> str:
+    """Detect the dominant line ending in decoded text ('\\r\\n' or '\\n')."""
+    crlf_count = raw_text.count("\r\n")
+    if crlf_count == 0:
+        return "\n"
+    lf_only_count = raw_text.count("\n") - crlf_count
+    return "\r\n" if crlf_count >= lf_only_count else "\n"
+
+
+def _decode_text_bytes(raw: bytes) -> _DecodedText:
+    """Decode raw bytes with BOM + UTF-8/GBK/UTF-16 fallback and EOL detection."""
+    if not raw:
+        return _DecodedText(text_lf="", encoding="utf-8", newline="\n")
+
+    # 1. BOM checks first: UTF-16 legitimately contains NUL bytes.
+    if raw.startswith(b"\xef\xbb\xbf"):
         try:
-            return raw.decode(enc)
+            decoded = raw.decode("utf-8-sig")
+            return _DecodedText(
+                text_lf=decoded.replace("\r\n", "\n"),
+                encoding="utf-8-sig",
+                newline=_detect_dominant_newline(decoded),
+            )
+        except UnicodeDecodeError:
+            pass
+    elif raw.startswith(b"\xff\xfe"):
+        try:
+            decoded = raw[2:].decode("utf-16-le")
+            return _DecodedText(
+                text_lf=decoded.replace("\r\n", "\n"),
+                encoding="utf-16-le-bom",
+                newline=_detect_dominant_newline(decoded),
+            )
+        except UnicodeDecodeError:
+            pass
+    elif raw.startswith(b"\xfe\xff"):
+        try:
+            decoded = raw[2:].decode("utf-16-be")
+            return _DecodedText(
+                text_lf=decoded.replace("\r\n", "\n"),
+                encoding="utf-16-be-bom",
+                newline=_detect_dominant_newline(decoded),
+            )
+        except UnicodeDecodeError:
+            pass
+
+    # 2. Reject binary files containing NUL bytes.
+    if b"\x00" in raw:
+        return _DecodedText(text_lf="", encoding="", newline="\n", is_binary=True)
+
+    # 3. Text encoding fallback without BOM.
+    for enc in ("utf-8", "gbk"):
+        try:
+            decoded = raw.decode(enc)
+            return _DecodedText(
+                text_lf=decoded.replace("\r\n", "\n"),
+                encoding=enc,
+                newline=_detect_dominant_newline(decoded),
+            )
         except UnicodeDecodeError:
             continue
-    return raw.decode("utf-8", errors="replace")
+
+    decoded = raw.decode("utf-8", errors="replace")
+    return _DecodedText(
+        text_lf=decoded.replace("\r\n", "\n"),
+        encoding="utf-8",
+        newline=_detect_dominant_newline(decoded),
+        used_replacement=True,
+    )
+
+
+def _read_text_with_meta(filepath: str) -> _DecodedText:
+    """Read raw file bytes and decode text along with encoding/EOL metadata."""
+    with open(filepath, "rb") as f:
+        raw = f.read()
+    return _decode_text_bytes(raw)
+
+
+def _write_text_preserving_format(
+    filepath: str, content_lf: str, encoding: str, newline: str
+) -> None:
+    """Write LF-normalized text back using the original encoding, BOM, and line ending."""
+    dir_path = os.path.dirname(filepath)
+    if dir_path:
+        os.makedirs(dir_path, exist_ok=True)
+    # Normalize any stray CRLF before expanding to target newline to avoid \\r\\r\\n.
+    normalized = content_lf.replace("\r\n", "\n")
+    out_text = normalized.replace("\n", newline) if newline != "\n" else normalized
+
+    if encoding == "utf-8-sig":
+        payload = b"\xef\xbb\xbf" + out_text.encode("utf-8")
+    elif encoding == "utf-16-le-bom":
+        payload = b"\xff\xfe" + out_text.encode("utf-16-le")
+    elif encoding == "utf-16-be-bom":
+        payload = b"\xfe\xff" + out_text.encode("utf-16-be")
+    else:
+        payload = out_text.encode(encoding or "utf-8")
+
+    with open(filepath, "wb") as f:
+        f.write(payload)
+
+
+def _split_lines_exact(text_lf: str) -> List[str]:
+    """Split LF-normalized text into lines without dropping middle blank lines."""
+    if not text_lf:
+        return []
+    lines = text_lf.split("\n")
+    if lines and lines[-1] == "":
+        lines = lines[:-1]
+    return lines
+
+
+def _format_rel_path(resolved_path: str, project_path: Optional[str]) -> str:
+    """Return a display path relative to project_path when possible."""
+    if not project_path or not os.path.isabs(resolved_path):
+        return resolved_path
+    try:
+        return os.path.relpath(resolved_path, project_path)
+    except ValueError:
+        return os.path.basename(resolved_path)
+
+
+def _read_text_for_grep(filepath: str) -> str | None:
+    """Read a non-binary text file with BOM / UTF-8 / GBK / UTF-16 fallback."""
+    try:
+        decoded = _read_text_with_meta(filepath)
+    except OSError:
+        return None
+    if decoded.is_binary:
+        return None
+    return decoded.text_lf
 
 
 def _format_grep_json(output_mode: str, lines: List[str], head_limit: int, note: str = "") -> str:
@@ -221,13 +362,20 @@ def _format_grep_json(output_mode: str, lines: List[str], head_limit: int, note:
 
 class FileToolsMixin:
 
-    async def _tool_read_file(self, file_path: str, start_line: int = None, end_line: int = None) -> str:
-        """读取文件（包含敏感文件检查）"""
+    async def _tool_read_file(
+        self,
+        file_path: str,
+        start_line: int = None,
+        end_line: int = None,
+        show_line_numbers: bool = True,
+        context: Any = None,
+    ) -> str:
+        """读取文本或本地图片文件（包含敏感文件审计、编码自动识别与可选行号）。"""
         if not file_path:
             return "Error: No file path provided"
-        
+
         resolved_path = self._resolve_path(file_path)
-        
+
         # 敏感文件检查（记录审计日志）
         is_sensitive, sensitive_reason = self._enforcer.check_sensitive_file(resolved_path)
         if is_sensitive:
@@ -245,25 +393,105 @@ class FileToolsMixin:
                     )
                 )
             logger.warning(f"[ToolExecutor] Sensitive file access blocked: {resolved_path} - {sensitive_reason}")
-            # 注意：敏感文件检查只是警告，不阻止读取（权限管理器已经检查过）
-            # 但我们记录审计日志
-        
+
+        if not os.path.exists(resolved_path):
+            return f"Error: File not found: {resolved_path}"
+        if os.path.isdir(resolved_path):
+            return f"Error: Path is a directory, not a file: {resolved_path}"
+
+        rel_path = _format_rel_path(resolved_path, getattr(self, "_current_project_path", None))
+        ext = os.path.splitext(resolved_path)[1].lower()
+
+        # 本地图片读取：转 base64 并通过 context.pending_images 注入本轮多模态上下文
+        if ext in _IMAGE_MIME_BY_EXT:
+            try:
+                file_size = os.path.getsize(resolved_path)
+                if file_size == 0:
+                    return f"Error: Image file is empty: {resolved_path}"
+                if file_size > _MAX_READ_IMAGE_BYTES:
+                    mb = file_size / (1024 * 1024)
+                    return (
+                        f"Error: Image file too large ({mb:.1f} MB > "
+                        f"{_MAX_READ_IMAGE_BYTES // (1024 * 1024)} MB limit): {resolved_path}"
+                    )
+                with open(resolved_path, "rb") as f:
+                    raw_img = f.read()
+                b64 = base64.b64encode(raw_img).decode("ascii")
+                mime = _IMAGE_MIME_BY_EXT[ext]
+                kb = max(1, round(len(raw_img) / 1024))
+                if context is not None and hasattr(context, "pending_images"):
+                    context.pending_images.append({
+                        "mime": mime,
+                        "base64": b64,
+                        "source": "file",
+                        "file_path": rel_path,
+                    })
+                    return (
+                        f"Image loaded ({kb} KB, {mime}): {rel_path}\n"
+                        f"Image has been attached to the conversation for visual inspection."
+                    )
+                return (
+                    f"Image file ({kb} KB, {mime}): {rel_path}\n"
+                    f"(No multimodal context available; image payload not attached.)"
+                )
+            except PermissionError:
+                return f"Error: Permission denied: {resolved_path}"
+            except Exception as e:
+                return f"Error: Failed to read image file: {str(e)}"
+
         try:
-            with open(resolved_path, 'r', encoding='utf-8') as f:
-                if start_line and end_line:
-                    lines = f.readlines()
-                    content = ''.join(lines[start_line-1:end_line])
-                elif start_line:
-                    lines = f.readlines()
-                    content = ''.join(lines[start_line-1:])
-                else:
-                    content = f.read()
-            truncated, _ = truncate_output(content)
-            return truncated
+            decoded = _read_text_with_meta(resolved_path)
         except FileNotFoundError:
             return f"Error: File not found: {resolved_path}"
+        except PermissionError:
+            return f"Error: Permission denied: {resolved_path}"
         except Exception as e:
             return f"Error: {str(e)}"
+
+        if decoded.is_binary:
+            size = os.path.getsize(resolved_path)
+            return f"Error: Cannot read binary file as text: {resolved_path} ({size} bytes)"
+
+        eol_label = "CRLF" if decoded.newline == "\r\n" else "LF"
+        if not decoded.text_lf:
+            return f"[File: {rel_path} | 0 lines | encoding={decoded.encoding} | eol={eol_label}]\n(empty file)"
+
+        all_lines = _split_lines_exact(decoded.text_lf)
+        total_lines = len(all_lines)
+
+        try:
+            start = max(1, int(start_line)) if start_line is not None else 1
+            end = int(end_line) if end_line is not None else total_lines
+        except (TypeError, ValueError):
+            return f"Error: Invalid start_line/end_line: start_line={start_line}, end_line={end_line}"
+
+        if end < start:
+            return f"Error: Invalid line range: start_line ({start}) > end_line ({end})"
+        if start > total_lines:
+            return (
+                f"[File: {rel_path} | {total_lines} lines | encoding={decoded.encoding} | eol={eol_label}]\n"
+                f"(Requested start_line {start} exceeds file length of {total_lines} lines)"
+            )
+
+        end = min(end, total_lines)
+        selected = all_lines[start - 1:end]
+
+        header = f"[File: {rel_path} | lines {start}-{end} of {total_lines} | encoding={decoded.encoding} | eol={eol_label}]"
+        if decoded.used_replacement:
+            header += "\n[Warning: File contained invalid byte sequences; decoded with replacement characters]"
+
+        if show_line_numbers:
+            width = max(4, len(str(end)))
+            body = "\n".join(
+                f"{lineno:>{width}}|{line}"
+                for lineno, line in enumerate(selected, start=start)
+            )
+        else:
+            body = "\n".join(selected)
+
+        content = f"{header}\n{body}" if body else header
+        truncated, _ = truncate_output(content)
+        return truncated
 
 
     async def _tool_write_file(self, file_path: str, content: str, mode: str = "write") -> str:
@@ -319,316 +547,190 @@ class FileToolsMixin:
             return f"Error: {str(e)}"
 
 
-    async def _tool_edit_file(self, file_path: str,
-                              old_string: str = "", new_string: str = "",
-                              replace_all: bool = False,
-                              search_block: str = "", replace_block: str = "") -> str:
-        """
-        编辑已存在的文件，支持两种模式（优先级从高到低）：
-        1. 搜索-替换块（search_block + replace_block）
-        2. 字符串匹配替换（old_string + new_string）
-        """
-        if not file_path:
-            return "Error: No file path provided"
-        
-        resolved_path = self._resolve_path(file_path)
-        logger.debug(f"[ToolExecutor] edit_file: input_path={file_path}, resolved_path={resolved_path}")
-        
-        # 检查文件是否存在
-        if not os.path.exists(resolved_path):
-            return f"Error: File not found: {resolved_path}"
-        
-        if not os.path.isfile(resolved_path):
-            return f"Error: Path is not a file: {resolved_path}"
-        
-        # ================================================================
-        # 模式 1：搜索-替换块（最推荐，模糊匹配 + 上下文防歧义）
-        # ================================================================
-        if search_block:
-            return await self._tool_edit_file_by_search_replace(
-                resolved_path=resolved_path,
-                search_block=search_block,
-                replace_block=replace_block
-            )
-        
-        # ================================================================
-        # 模式 2：字符串匹配替换（兼容旧版）
-        # ================================================================
-        if old_string:
-            return await self._tool_edit_file_by_string(
-                resolved_path=resolved_path,
-                old_string=old_string,
-                new_string=new_string,
-                replace_all=replace_all
-            )
+    @staticmethod
+    def _preview_edit_text(text: str, limit: int = 80) -> str:
+        preview = text[:limit].replace("\n", "\\n")
+        return f"{preview}..." if len(text) > limit else preview
 
-        return (
-            "Error: 请提供 search_block（搜索-替换块，最推荐）或 old_string（字符串匹配，推荐）。\n\n"
-            "搜索-替换块模式示例:\n"
-            '  edit_file(file_path="x.py", search_block="def foo(x):\\n    return x + 1", replace_block="def foo(x):\\n    return x * 2")\n\n'
-            "字符串匹配模式示例:\n"
-            '  edit_file(file_path="x.py", old_string="def foo():\\n    pass", new_string="def foo():\\n    return 42")'
-        )
-
-
-    async def _tool_edit_file_by_string(
-        self, resolved_path: str, old_string: str, new_string: str, 
-        replace_all: bool = False
-    ) -> str:
-        """
-        字符串匹配替换模式（推荐）
-        
-        字符串匹配替换的核心逻辑：
-        1. 读取文件内容
-        2. 精确查找 old_string
-        3. 验证唯一性（除非 replace_all）
-        4. 执行替换
-        5. 返回结构化结果（含 diff 摘要）
-        
-        Args:
-            resolved_path: 已解析的绝对文件路径
-            old_string: 要替换的旧文本（精确匹配，含缩进和换行）
-            new_string: 替换后的新文本
-            replace_all: 是否替换所有匹配项
-        
-        Returns:
-            执行结果字符串
-        """
-        # 读取文件
-        try:
-            with open(resolved_path, 'r', encoding='utf-8') as f:
-                file_content = f.read()
-        except FileNotFoundError:
-            return f"Error: File not found: {resolved_path}"
-        except PermissionError:
-            return f"Error: Permission denied: {resolved_path}"
-        except Exception as e:
-            return f"Error: Failed to read file: {str(e)}"
-        
-        # 验证 old_string 非空
+    def _apply_string_edit(
+        self,
+        content_lf: str,
+        resolved_path: str,
+        old_string: str,
+        new_string: str,
+        replace_all: bool = False,
+    ) -> Tuple[str, Optional[Dict[str, Any]], str]:
+        """在内存中执行一次精确字符串替换，返回 (新文本, 摘要元数据, 错误信息)。"""
         if not old_string:
-            return "Error: old_string 不能为空。请提供要替换的精确文本片段。"
-        
-        # 统计匹配次数
-        match_count = file_content.count(old_string)
-        
-        # 未找到匹配
+            return content_lf, None, "Error: old_string 不能为空。请提供要替换的精确文本片段。"
+
+        old_norm = old_string.replace("\r\n", "\n")
+        new_norm = new_string.replace("\r\n", "\n")
+
+        match_count = content_lf.count(old_norm)
         if match_count == 0:
-            # 提供帮助信息：显示文件的前 500 字符
-            preview = file_content[:500]
-            if len(file_content) > 500:
+            preview = content_lf[:500]
+            if len(content_lf) > 500:
                 preview += "\n... (文件共 {} 行，{} 字符，仅显示前 500 字符)".format(
-                    file_content.count('\n') + 1, len(file_content)
+                    content_lf.count("\n") + 1, len(content_lf)
                 )
-            
-            # 尝试找到最接近的匹配行（帮助 LLM 定位错误）
-            old_first_line = old_string.split('\n')[0].strip() if old_string else ""
+
+            old_first_line = old_norm.split("\n")[0].strip() if old_norm else ""
             hint = ""
             if old_first_line:
-                file_lines = file_content.split('\n')
-                for i, line in enumerate(file_lines, 1):
+                for i, line in enumerate(content_lf.split("\n"), 1):
                     if old_first_line[:20] in line:
                         hint = (
                             f"\n\n提示：文件中第 {i} 行包含相似内容，但缩进或空格可能不匹配。"
                             f"\n文件中的实际内容: {repr(line[:100])}"
-                            f"\n你提供的 old_string: {repr(old_string[:100])}"
-                            f"\n请从 read_file 返回的行号前缀后的内容中精确复制（包括所有缩进和空格）。"
+                            f"\n你提供的 old_string: {repr(old_norm[:100])}"
+                            f"\n请从 read_file 返回的行号前缀（行号|）后的实际内容精确复制（包括所有缩进和空格）。"
                         )
                         break
-            
-            return (
+
+            return content_lf, None, (
                 f"Error: 在文件中未找到 old_string（匹配次数: 0）。\n\n"
                 f"文件路径: {resolved_path}\n"
-                f"文件大小: {len(file_content)} 字符, {file_content.count(chr(10)) + 1} 行\n"
-                f"搜索的文本（前 200 字符）: {repr(old_string[:200])}\n\n"
+                f"文件大小: {len(content_lf)} 字符, {content_lf.count(chr(10)) + 1} 行\n"
+                f"搜索的文本（前 200 字符）: {repr(old_norm[:200])}\n\n"
                 f"文件内容预览:\n```\n{preview}\n```"
                 f"{hint}"
             )
-        
-        # 多处匹配且未指定 replace_all
+
         if match_count > 1 and not replace_all:
-            # 找出每个匹配位置的行号
             positions = []
             search_start = 0
             while True:
-                pos = file_content.find(old_string, search_start)
+                pos = content_lf.find(old_norm, search_start)
                 if pos == -1:
                     break
-                line_num = file_content[:pos].count('\n') + 1
-                # 显示匹配位置的上下文
+                line_num = content_lf[:pos].count("\n") + 1
                 context_start = max(0, pos - 30)
-                context_end = min(len(file_content), pos + len(old_string) + 30)
-                context = file_content[context_start:context_end].replace('\n', '\\n')
-                positions.append(f"  行 {line_num}: ...{repr(context[:80])}...")
+                context_end = min(len(content_lf), pos + len(old_norm) + 30)
+                context_snippet = content_lf[context_start:context_end].replace("\n", "\\n")
+                positions.append(f"  行 {line_num}: ...{repr(context_snippet[:80])}...")
                 search_start = pos + 1
-            
-            positions_text = '\n'.join(positions[:10])
+
+            positions_text = "\n".join(positions[:10])
             if len(positions) > 10:
                 positions_text += f"\n  ... 还有 {len(positions) - 10} 处匹配"
-            
-            return (
+
+            return content_lf, None, (
                 f"Error: old_string 在文件中出现了 {match_count} 次，而不是唯一一次。\n\n"
                 f"请选择以下方案之一:\n"
                 f"1. 提供更多上下文行使 old_string 变得唯一（推荐）——在 old_string 前后各加 1-2 行\n"
                 f"2. 设置 replace_all=true 替换所有 {match_count} 处匹配（仅适用于全局重命名）\n\n"
                 f"匹配位置:\n{positions_text}"
             )
-        
-        # 计算 old_string 在文件中的起始行号
-        first_pos = file_content.find(old_string)
-        start_line = file_content[:first_pos].count('\n') + 1 if first_pos >= 0 else 1
 
-        # 执行替换
+        first_pos = content_lf.find(old_norm)
+        start_line = content_lf[:first_pos].count("\n") + 1 if first_pos >= 0 else 1
+
         if replace_all:
-            new_file_content = file_content.replace(old_string, new_string)
+            updated = content_lf.replace(old_norm, new_norm)
             replaced_count = match_count
         else:
-            new_file_content = file_content.replace(old_string, new_string, 1)
+            updated = content_lf.replace(old_norm, new_norm, 1)
             replaced_count = 1
-        
-        # 写入文件
-        try:
-            os.makedirs(os.path.dirname(resolved_path), exist_ok=True)
-            with open(resolved_path, 'w', encoding='utf-8') as f:
-                f.write(new_file_content)
-        except PermissionError:
-            return f"Error: Permission denied when writing: {resolved_path}"
-        except Exception as e:
-            return f"Error: Failed to write file: {str(e)}"
-        
-        # 构建返回信息
-        try:
-            rel_path = (
-                os.path.relpath(resolved_path, self._current_project_path) 
-                if os.path.isabs(resolved_path) else resolved_path
-            )
-        except ValueError:
-            rel_path = os.path.basename(resolved_path)
-        
-        # 生成 diff 摘要
-        old_preview = old_string[:80].replace('\n', '\\n')
-        new_preview = new_string[:80].replace('\n', '\\n')
-        if len(old_string) > 80:
-            old_preview += "..."
-        if len(new_string) > 80:
-            new_preview += "..."
-        
-        if replaced_count == 1:
-            result = (
-                f"Success: 文件已编辑 — {rel_path}\n"
-                f"  Line: {start_line}\n"
-                f"  旧: {old_preview}\n"
-                f"  新: {new_preview}"
-            )
-        else:
-            result = (
-                f"Success: 文件已编辑 — {rel_path}\n"
-                f"  Line: {start_line}（首处）\n"
-                f"  替换了 {replaced_count} 处匹配（replace_all=true）\n"
-                f"  旧: {old_preview}\n"
-                f"  新: {new_preview}"
-            )
-        lsp_report = await self._lsp_diagnostics_after_write(resolved_path)
-        return result + lsp_report
 
+        meta = {
+            "mode": "string",
+            "start_line": start_line,
+            "replaced_count": replaced_count,
+            "replace_all": bool(replace_all),
+            "old_preview": self._preview_edit_text(old_norm),
+            "new_preview": self._preview_edit_text(new_norm),
+        }
+        return updated, meta, ""
 
     def _fuzzy_find_all(self, content: str, search_block: str, threshold: float = 0.85) -> list:
-        """
-        滑动窗口模糊匹配，返回所有候选位置及分数
-        
-        Args:
-            content: 文件完整内容
-            search_block: 搜索块文本
-            threshold: 相似度阈值
-        
-        Returns:
-            候选匹配列表，每项包含 start_line, end_line, score, matched_lines
-        """
-        import difflib
-        
+        """滑动窗口模糊匹配，返回所有候选位置及分数。"""
         def normalize_line(line: str) -> str:
-            """归一化行：去除首尾空白，折叠连续空白"""
-            return ' '.join(line.strip().split())
-        
+            return " ".join(line.strip().split())
+
         search_lines = [normalize_line(l) for l in search_block.splitlines() if normalize_line(l)]
         if not search_lines:
             return []
-        
-        content_lines = content.splitlines()
+
+        content_lines = _split_lines_exact(content)
         content_normalized = [normalize_line(l) for l in content_lines]
         window = len(search_lines)
-        
+
         if window > len(content_lines):
             return []
-        
+
         candidates = []
         for i in range(len(content_lines) - window + 1):
-            window_lines = content_normalized[i:i+window]
-            
-            # 快速检查：首行和尾行必须高度匹配（加权）
+            window_lines = content_normalized[i:i + window]
             first_match = difflib.SequenceMatcher(None, search_lines[0], window_lines[0]).ratio()
             last_match = difflib.SequenceMatcher(None, search_lines[-1], window_lines[-1]).ratio()
-            
             if first_match < 0.6 or last_match < 0.6:
                 continue
-            
-            # 计算整体相似度
-            matcher = difflib.SequenceMatcher(None, search_lines, window_lines)
-            score = matcher.ratio()
-            
+
+            score = difflib.SequenceMatcher(None, search_lines, window_lines).ratio()
             if score >= threshold:
                 candidates.append({
-                    'start_line': i + 1,
-                    'end_line': i + window,
-                    'score': score,
-                    'matched_content': '\n'.join(content_lines[i:i+window])
+                    "start_line": i + 1,
+                    "end_line": i + window,
+                    "score": score,
+                    "matched_content": "\n".join(content_lines[i:i + window]),
                 })
-        
-        # 按分数降序排序
-        candidates.sort(key=lambda x: -x['score'])
+
+        candidates.sort(key=lambda x: -x["score"])
         return candidates
 
+    def _apply_search_replace(
+        self,
+        content: str,
+        search_block: str,
+        replace_block: str,
+        replace_all: bool = False,
+    ) -> tuple[str, str]:
+        """应用搜索-替换块，返回 (新内容, 错误信息)。错误信息为空表示成功。"""
+        if not search_block:
+            return content, "Error: search_block 不能为空。请提供要替换的代码片段（含上下文）。"
 
-    def _apply_search_replace(self, content: str, search_block: str, replace_block: str) -> tuple[str, str]:
-        """
-        应用搜索-替换块，返回 (新内容, 错误信息)
-        错误信息为空表示成功
-        """
-        # 1. 精确匹配优先（兼容现有行为）
-        if search_block in content:
-            count = content.count(search_block)
-            if count == 1:
-                new_content = content.replace(search_block, replace_block)
-                return new_content, ""
-            elif count > 1:
-                return content, f"Error: search_block 在文件中出现了 {count} 次，不是唯一匹配。请提供更多上下文使其唯一，或使用 replace_all=true。"
-        
+        search_norm = search_block.replace("\r\n", "\n")
+        replace_norm = replace_block.replace("\r\n", "\n")
+
+        # 1. 精确匹配优先
+        if search_norm in content:
+            count = content.count(search_norm)
+            if count == 1 or replace_all:
+                return content.replace(search_norm, replace_norm), ""
+            return content, (
+                f"Error: search_block 在文件中出现了 {count} 次，不是唯一匹配。"
+                f"请提供更多上下文使其唯一，或使用 replace_all=true。"
+            )
+
         # 2. 模糊匹配
-        candidates = self._fuzzy_find_all(content, search_block)
-        
+        candidates = self._fuzzy_find_all(content, search_norm)
         if not candidates:
-            # 生成提示：显示文件前几行帮助定位
-            preview_lines = content.splitlines()[:20]
-            preview = '\n'.join(f"{i+1:4}: {line}" for i, line in enumerate(preview_lines))
-            if len(content.splitlines()) > 20:
-                preview += f"\n... (共 {len(content.splitlines())} 行)"
-            
+            preview_lines = _split_lines_exact(content)[:20]
+            preview = "\n".join(f"{i+1:4}: {line}" for i, line in enumerate(preview_lines))
+            total_lines = len(_split_lines_exact(content))
+            if total_lines > 20:
+                preview += f"\n... (共 {total_lines} 行)"
+
             return content, (
                 f"Error: 未找到匹配的 search_block（模糊匹配阈值 0.85）。\n\n"
                 f"文件内容预览（前 20 行）:\n```\n{preview}\n```\n\n"
-                f"请确保 search_block 包含足够的上下文（建议 ≥ 3 行），并从 read_file 返回的内容中复制。"
+                f"请确保 search_block 包含足够的上下文（建议 ≥ 3 行），并从 read_file 返回的行号前缀（行号|）后复制。"
             )
-        
+
         if len(candidates) == 1:
-            # 唯一高分匹配，直接替换
             c = candidates[0]
-            content_lines = content.splitlines()
-            new_lines = content_lines[:c['start_line']-1] + replace_block.splitlines() + content_lines[c['end_line']:]
-            return '\n'.join(new_lines), ""
-        
-        # 3. 多候选：返回前 3 个让 LLM 选择
+            had_trailing_nl = content.endswith("\n")
+            content_lines = _split_lines_exact(content)
+            replace_lines = _split_lines_exact(replace_norm) if replace_norm else []
+            new_lines = content_lines[:c["start_line"] - 1] + replace_lines + content_lines[c["end_line"]:]
+            joined = "\n".join(new_lines)
+            if had_trailing_nl and joined and not joined.endswith("\n"):
+                joined += "\n"
+            return joined, ""
+
         top3 = candidates[:3]
-        candidates_text = '\n'.join(
+        candidates_text = "\n".join(
             f"  候选 {i+1} (行 {c['start_line']}-{c['end_line']}, 分数 {c['score']:.2f}):\n```\n{c['matched_content'][:200]}\n```"
             for i, c in enumerate(top3)
         )
@@ -638,94 +740,183 @@ class FileToolsMixin:
             f"前 3 个候选位置:\n{candidates_text}"
         )
 
+    @staticmethod
+    def _estimate_diff_start_line(before_lf: str, after_lf: str) -> int:
+        diff = difflib.unified_diff(
+            before_lf.splitlines(keepends=True),
+            after_lf.splitlines(keepends=True),
+            n=0,
+        )
+        for line in diff:
+            if line.startswith("@@"):
+                m = re.search(r"@@ -(\d+)", line)
+                if m:
+                    return int(m.group(1))
+        return 1
 
-    async def _tool_edit_file_by_search_replace(
-        self, resolved_path: str, search_block: str, replace_block: str
+    async def _tool_edit_file(
+        self,
+        file_path: str,
+        old_string: str = "",
+        new_string: str = "",
+        replace_all: bool = False,
+        search_block: str = "",
+        replace_block: str = "",
+        edits: Optional[List[Dict[str, Any]]] = None,
     ) -> str:
-        """
-        搜索-替换块编辑模式（推荐）
-        
-        使用带上下文的搜索块进行模糊唯一匹配，比 old_string/new_string 更健壮。
-        
-        Args:
-            resolved_path: 已解析的绝对文件路径
-            search_block: 搜索块（包含上下文的旧代码片段）
-            replace_block: 替换块（新代码片段，保持相同缩进结构）
-        
-        Returns:
-            执行结果字符串
-        """
-        # 读取文件
+        """编辑已存在的文件，支持单次编辑或原子批量 edits 数组，并保留原编码与换行符。"""
+        if not file_path:
+            return "Error: No file path provided"
+
+        resolved_path = self._resolve_path(file_path)
+        logger.debug(f"[ToolExecutor] edit_file: input_path={file_path}, resolved_path={resolved_path}")
+
+        if not os.path.exists(resolved_path):
+            return f"Error: File not found: {resolved_path}"
+        if not os.path.isfile(resolved_path):
+            return f"Error: Path is not a file: {resolved_path}"
+
+        has_top_level = bool(search_block or replace_block or old_string or new_string)
+        if edits is not None:
+            if has_top_level:
+                return "Error: 不能同时传入 edits 数组与顶层 search_block/old_string 参数。"
+            if not isinstance(edits, list) or len(edits) == 0:
+                return "Error: edits 必须是非空数组。"
+            edit_items = edits
+        elif search_block or old_string:
+            edit_items = [{
+                "search_block": search_block,
+                "replace_block": replace_block,
+                "old_string": old_string,
+                "new_string": new_string,
+                "replace_all": replace_all,
+            }]
+        else:
+            return (
+                "Error: 请提供 edits 数组、search_block（搜索-替换块，最推荐）或 old_string（字符串匹配）。\n\n"
+                "搜索-替换块模式示例:\n"
+                '  edit_file(file_path="x.py", search_block="def foo(x):\\n    return x + 1", replace_block="def foo(x):\\n    return x * 2")\n\n'
+                "批量编辑模式示例:\n"
+                '  edit_file(file_path="x.py", edits=[{"old_string": "a = 1", "new_string": "a = 2"}, {"old_string": "b = 1", "new_string": "b = 2"}])'
+            )
+
         try:
-            with open(resolved_path, 'r', encoding='utf-8') as f:
-                file_content = f.read()
+            decoded = _read_text_with_meta(resolved_path)
         except FileNotFoundError:
             return f"Error: File not found: {resolved_path}"
         except PermissionError:
             return f"Error: Permission denied: {resolved_path}"
         except Exception as e:
             return f"Error: Failed to read file: {str(e)}"
-        
-        if not search_block:
-            return "Error: search_block 不能为空。请提供要替换的代码片段（含上下文）。"
-        
-        # 应用搜索-替换
-        new_content, error = self._apply_search_replace(file_content, search_block, replace_block)
-        
-        if error:
-            return error
-        
-        # 写入文件
+
+        if decoded.is_binary:
+            return f"Error: Cannot edit binary file: {resolved_path}"
+        if decoded.used_replacement:
+            return (
+                f"Error: 文件无法以已知编码（UTF-8/GBK/UTF-16）无损解码，已拒绝编辑以免损坏原字节: {resolved_path}"
+            )
+
+        working_lf = decoded.text_lf
+        summaries: List[Dict[str, Any]] = []
+
+        # 原子试应用所有修改：全部成功才写回磁盘
+        for idx, item in enumerate(edit_items):
+            if not isinstance(item, dict):
+                return f"Error: edits[{idx}] 必须是对象。"
+
+            item_search = item.get("search_block") or ""
+            item_replace = "" if item.get("replace_block") is None else str(item.get("replace_block"))
+            item_old = item.get("old_string") or ""
+            item_new = "" if item.get("new_string") is None else str(item.get("new_string"))
+            item_replace_all = bool(item.get("replace_all", False))
+
+            if item_search:
+                before_lf = working_lf
+                updated_lf, err = self._apply_search_replace(
+                    working_lf, item_search, item_replace, replace_all=item_replace_all
+                )
+                if err:
+                    return (
+                        f"Error in edits[{idx}] (atomic batch aborted, file unchanged):\n{err}"
+                        if len(edit_items) > 1 else err
+                    )
+                start_line = self._estimate_diff_start_line(before_lf, updated_lf)
+                working_lf = updated_lf
+                summaries.append({
+                    "mode": "search/replace",
+                    "start_line": start_line,
+                    "replaced_count": 1,
+                    "replace_all": item_replace_all,
+                    "old_preview": self._preview_edit_text(item_search.replace("\r\n", "\n")),
+                    "new_preview": self._preview_edit_text(item_replace.replace("\r\n", "\n")),
+                })
+            elif item_old:
+                updated_lf, meta, err = self._apply_string_edit(
+                    working_lf, resolved_path, item_old, item_new, replace_all=item_replace_all
+                )
+                if err:
+                    return (
+                        f"Error in edits[{idx}] (atomic batch aborted, file unchanged):\n{err}"
+                        if len(edit_items) > 1 else err
+                    )
+                working_lf = updated_lf
+                summaries.append(meta)
+            else:
+                return f"Error: edits[{idx}] 缺少有效的 search_block 或 old_string。"
+
         try:
-            os.makedirs(os.path.dirname(resolved_path), exist_ok=True)
-            with open(resolved_path, 'w', encoding='utf-8') as f:
-                f.write(new_content)
+            _write_text_preserving_format(
+                resolved_path, working_lf, decoded.encoding, decoded.newline
+            )
         except PermissionError:
             return f"Error: Permission denied when writing: {resolved_path}"
+        except UnicodeEncodeError as e:
+            return (
+                f"Error: 新内容包含无法用原文件编码 {decoded.encoding} 表示的字符: {str(e)}"
+            )
         except Exception as e:
             return f"Error: Failed to write file: {str(e)}"
-        
-        # 计算变更行号（用于显示）
-        import difflib
-        diff = list(difflib.unified_diff(
-            file_content.splitlines(keepends=True),
-            new_content.splitlines(keepends=True),
-            n=3
-        ))
-        
-        # 构建返回信息
-        try:
-            rel_path = (
-                os.path.relpath(resolved_path, self._current_project_path) 
-                if os.path.isabs(resolved_path) else resolved_path
-            )
-        except ValueError:
-            # 不同驱动器下 relpath 会失败，回退到文件名
-            rel_path = os.path.basename(resolved_path)
-        
-        # 尝试找到变更的大致行号
-        start_line = 1
-        for line in diff:
-            if line.startswith('@@'):
-                import re
-                m = re.search(r'@@ -(\d+)', line)
-                if m:
-                    start_line = int(m.group(1))
-                    break
-        
-        old_preview = search_block[:80].replace('\n', '\\n')
-        new_preview = replace_block[:80].replace('\n', '\\n')
-        if len(search_block) > 80:
-            old_preview += "..."
-        if len(replace_block) > 80:
-            new_preview += "..."
-        
-        result = (
-            f"Success: 文件已编辑 (search/replace) — {rel_path}\n"
-            f"  Line: ~{start_line}\n"
-            f"  旧: {old_preview}\n"
-            f"  新: {new_preview}"
-        )
+
+        rel_path = _format_rel_path(resolved_path, getattr(self, "_current_project_path", None))
+        eol_label = "CRLF" if decoded.newline == "\r\n" else "LF"
+
+        if len(summaries) == 1:
+            s = summaries[0]
+            if s["mode"] == "search/replace":
+                result = (
+                    f"Success: 文件已编辑 (search/replace, {decoded.encoding}, {eol_label}) — {rel_path}\n"
+                    f"  Line: ~{s['start_line']}\n"
+                    f"  旧: {s['old_preview']}\n"
+                    f"  新: {s['new_preview']}"
+                )
+            elif s["replaced_count"] == 1:
+                result = (
+                    f"Success: 文件已编辑 ({decoded.encoding}, {eol_label}) — {rel_path}\n"
+                    f"  Line: {s['start_line']}\n"
+                    f"  旧: {s['old_preview']}\n"
+                    f"  新: {s['new_preview']}"
+                )
+            else:
+                result = (
+                    f"Success: 文件已编辑 ({decoded.encoding}, {eol_label}) — {rel_path}\n"
+                    f"  Line: {s['start_line']}（首处）\n"
+                    f"  替换了 {s['replaced_count']} 处匹配（replace_all=true）\n"
+                    f"  旧: {s['old_preview']}\n"
+                    f"  新: {s['new_preview']}"
+                )
+        else:
+            lines_out = [
+                f"Success: 文件已批量编辑（共 {len(summaries)} 项，{decoded.encoding}, {eol_label}） — {rel_path}"
+            ]
+            for idx, s in enumerate(summaries, 1):
+                prefix = "~" if s["mode"] == "search/replace" else ""
+                extra = f" ({s['replaced_count']} 处)" if s["replaced_count"] > 1 else ""
+                lines_out.append(
+                    f"  [{idx}] Line {prefix}{s['start_line']}{extra}: "
+                    f"{s['old_preview']} -> {s['new_preview']}"
+                )
+            result = "\n".join(lines_out)
+
         lsp_report = await self._lsp_diagnostics_after_write(resolved_path)
         return result + lsp_report
 

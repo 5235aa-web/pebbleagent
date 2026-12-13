@@ -7,6 +7,15 @@ which is what the in-app update sheet shows before installing. Add the section
 before running `npm run release`; the release stops if it is missing, because a
 feed with empty notes tells the user nothing.
 
+## 1.5.2
+
+- Improved file reading with optional line numbers, automatic text encoding detection, and clearer handling of binary files.
+- Enabled agents to open and inspect local image files directly during a conversation.
+- Added atomic multi-edit support when updating a file, while preserving the file's original encoding and line endings.
+- Expanded language server support to manage separate instances per project and language (adding TypeScript/JavaScript, Rust, Go, and C/C++ alongside Python) and added on-demand diagnostics queries.
+- Added read-only explore and code review subagents to keep large codebase searches out of the main conversation, along with a dedicated subagent activity viewer beside the project terminal button.
+- Added background process management for PowerShell commands, letting agents start long-running dev servers or watchers, read incremental logs, send input, and stop process trees cleanly across turns.
+
 ## 1.5.1
 
 - Fixed `400` invalid request errors (`arguments must be valid JSON`) on strict OpenAI Responses gateways by ensuring empty, malformed, and truncated tool-call arguments remain valid JSON across both live turns and restored conversation history.

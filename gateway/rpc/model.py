@@ -4,13 +4,14 @@ import logging
 import re
 import uuid
 
-from agent_core.llm_client import is_opencode_provider, provider_ready
+from agent_core.llm_client import is_opencode_provider, provider_ready, resolve_model_thinking
 
 logger = logging.getLogger(__name__)
 
 _SHAPING_KEYS = ("extraHeaders", "sessionHeader", "reasoningMode", "maxEffort")
 _VALID_EFFORTS = ("low", "medium", "high", "max")
 _BASE_URL_RE = re.compile(r"^https?://", re.IGNORECASE)
+SUBAGENT_NAMES = ("explore", "code_review")
 
 
 def _normalize_model_thinking(srv, raw_map, allowed_models=None) -> dict:
@@ -38,22 +39,81 @@ def _normalize_model_thinking(srv, raw_map, allowed_models=None) -> dict:
     return out
 
 
-def resolve_model_thinking(provider: dict | None, model: str) -> tuple[bool, str | None]:
-    """Resolve effective (thinking_enabled, reasoning_effort) for a provider + model."""
-    prov = provider if isinstance(provider, dict) else {}
-    re_val = prov.get("reasoning_effort")
-    effort = str(re_val).strip() if re_val else None
-    enabled = prov.get("thinking_enabled") is not False
-    mt = prov.get("model_thinking")
-    if model and isinstance(mt, dict):
-        entry = mt.get(model)
-        if isinstance(entry, dict):
-            m_re = entry.get("reasoning_effort")
-            if m_re:
-                effort = str(m_re).strip()
-            if "thinking_enabled" in entry and entry.get("thinking_enabled") is not None:
-                enabled = entry.get("thinking_enabled") is not False
-    return enabled, effort
+def _find_subagent_provider_owner(
+    providers: list,
+    active_idx: int,
+    model: str,
+    provider_id: str = "",
+):
+    """Find the ready provider that serves a configured subagent model."""
+    if not model:
+        return None
+    if provider_id:
+        for p in providers:
+            if str(p.get("id") or "").strip() == provider_id and provider_ready(p) and model in _models(p):
+                return p
+    if 0 <= active_idx < len(providers):
+        active = providers[active_idx]
+        if provider_ready(active) and model in _models(active):
+            return active
+    for p in providers:
+        if provider_ready(p) and model in _models(p):
+            return p
+    return None
+
+
+def _subagent_models_snapshot(srv, providers: list, active_idx: int) -> dict:
+    """Return UI-facing model binding info for built-in subagents."""
+    agents_cfg = (srv._read_agent_model_config() or {}).get("agents") or {}
+    out: dict = {}
+    for name in SUBAGENT_NAMES:
+        entry = agents_cfg.get(name) or {}
+        raw_source = str(entry.get("custom_model") or entry.get("model_source") or "inherit").strip()
+        if not raw_source or raw_source == "inherit":
+            out[name] = {
+                "mode": "inherit",
+                "model": "",
+                "providerId": "",
+                "providerName": "",
+                "ready": True,
+            }
+            continue
+        pref_pid = str(entry.get("provider_id") or "").strip()
+        owner = _find_subagent_provider_owner(providers, active_idx, raw_source, pref_pid)
+        out[name] = {
+            "mode": "custom",
+            "model": raw_source,
+            "providerId": str(owner.get("id") or "") if owner else pref_pid,
+            "providerName": str(owner.get("provider") or "") if owner else "",
+            "ready": owner is not None,
+        }
+    return out
+
+
+def _set_subagent_model(
+    srv,
+    targets: list[str],
+    model: str,
+    provider_id: str = "",
+) -> None:
+    """Persist per-subagent model bindings without modifying activeProviderIndex."""
+    agent_cfg = srv._read_agent_model_config()
+    agents = agent_cfg.setdefault("agents", {})
+    for name in targets:
+        entry = dict(agents.get(name) or {})
+        if not model or model == "inherit":
+            entry["model_source"] = "inherit"
+            entry["custom_model"] = None
+            entry.pop("provider_id", None)
+        else:
+            entry["model_source"] = model
+            entry["custom_model"] = None
+            if provider_id:
+                entry["provider_id"] = provider_id
+            else:
+                entry.pop("provider_id", None)
+        agents[name] = entry
+    srv._write_agent_model_config(agent_cfg)
 
 
 def _ok(rid, **extra):
@@ -315,6 +375,7 @@ def handle(ctx, method):
                 "activeProviderIndex": effective_idx,
                 "pricing": pricing_out,
                 "currency": currency,
+                "subagentModels": _subagent_models_snapshot(srv, providers_raw, effective_idx),
             }
         }
 
@@ -521,5 +582,59 @@ def handle(ctx, method):
             srv._write_providers(data)
         _set_agent_model(srv, model)
         return _ok(rid, model=model, index=target_idx)
+
+    if method == "model.subagent.set":
+        raw_agent = str(params.get("agent") or "all").strip()
+        if raw_agent == "all":
+            targets = list(SUBAGENT_NAMES)
+        elif raw_agent in SUBAGENT_NAMES:
+            targets = [raw_agent]
+        else:
+            return _err(rid, f"unknown subagent: {raw_agent!r}")
+
+        model = str(params.get("model") or "").strip()
+        data = srv._read_providers()
+        providers = data.get("providers") or []
+        if not isinstance(providers, list):
+            providers = []
+        active_idx = _active_index(data, providers)
+
+        if not model or model == "inherit":
+            _set_subagent_model(srv, targets, "inherit")
+            return _ok(rid, subagentModels=_subagent_models_snapshot(srv, providers, active_idx))
+
+        raw_index = params.get("providerIndex")
+        if raw_index is None and "index" in params:
+            raw_index = params.get("index")
+        req_provider_id = str(params.get("providerId") or "").strip()
+
+        owner = None
+        if raw_index is not None:
+            try:
+                p_idx = int(raw_index)
+            except (TypeError, ValueError):
+                return _err(rid, "invalid provider index")
+            if not (0 <= p_idx < len(providers)):
+                return _err(rid, "provider index out of range")
+            cand = providers[p_idx]
+            if not provider_ready(cand) or model not in _models(cand):
+                return _err(rid, f"model {model!r} does not belong to selected ready provider")
+            owner = cand
+        elif req_provider_id:
+            cand = next(
+                (p for p in providers if str(p.get("id") or "").strip() == req_provider_id),
+                None,
+            )
+            if cand is None or not provider_ready(cand) or model not in _models(cand):
+                return _err(rid, f"model {model!r} does not belong to selected ready provider")
+            owner = cand
+        else:
+            owner = _find_subagent_provider_owner(providers, active_idx, model)
+            if owner is None:
+                return _err(rid, f"model {model!r} does not belong to any ready provider")
+
+        owner_id = str(owner.get("id") or "").strip()
+        _set_subagent_model(srv, targets, model, owner_id)
+        return _ok(rid, subagentModels=_subagent_models_snapshot(srv, providers, active_idx))
 
     return None

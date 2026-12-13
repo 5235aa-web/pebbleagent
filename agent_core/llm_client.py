@@ -128,6 +128,26 @@ def keep_max_effort(llm_config: Optional[Dict[str, Any]]) -> bool:
     return ((llm_config or {}).get("max_effort") or "downgrade") == "keep"
 
 
+def resolve_model_thinking(
+    provider: Optional[Dict[str, Any]], model: str
+) -> tuple[bool, Optional[str]]:
+    """Resolve effective (thinking_enabled, reasoning_effort) for a provider + model."""
+    prov = provider if isinstance(provider, dict) else {}
+    re_val = prov.get("reasoning_effort")
+    effort = str(re_val).strip() if re_val else None
+    enabled = prov.get("thinking_enabled") is not False
+    mt = prov.get("model_thinking")
+    if model and isinstance(mt, dict):
+        entry = mt.get(model)
+        if isinstance(entry, dict):
+            m_re = entry.get("reasoning_effort")
+            if m_re:
+                effort = str(m_re).strip()
+            if "thinking_enabled" in entry and entry.get("thinking_enabled") is not None:
+                enabled = entry.get("thinking_enabled") is not False
+    return enabled, effort
+
+
 def apply_reasoning_mode(
     params: Dict[str, Any], llm_config: Optional[Dict[str, Any]]
 ) -> Dict[str, Any]:

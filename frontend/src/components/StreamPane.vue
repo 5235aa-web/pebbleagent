@@ -19,6 +19,9 @@
       <!-- ---------- PROJECT TERMINAL — native PTY drawer ---------- -->
       <ProjectTerminal />
 
+      <!-- ---------- SUBAGENT VIEWER — isolated worker trace ---------- -->
+      <SubagentViewer />
+
       <!-- ---------- EMBEDDED BROWSER — native WebView2 drawer ---------- -->
       <EmbeddedBrowser />
 
@@ -37,6 +40,7 @@ import StreamTimeline from './StreamTimeline.vue'
 import PlanCard from './PlanCard.vue'
 import TerminalDrawer from './TerminalDrawer.vue'
 import ProjectTerminal from './ProjectTerminal.vue'
+import SubagentViewer from './SubagentViewer.vue'
 import EmbeddedBrowser from './EmbeddedBrowser.vue'
 import ComposerWrap from './ComposerWrap.vue'
 </script>

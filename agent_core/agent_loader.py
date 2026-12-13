@@ -6,7 +6,7 @@ Agent YAML Loader - Agent定义YAML加载器
 
 import yaml
 from pathlib import Path
-from typing import Dict, List, Optional, Any, Tuple
+from typing import Dict, Iterable, List, Optional, Any, Set, Tuple
 from dataclasses import dataclass, field
 import logging
 
@@ -311,9 +311,20 @@ def clear_agent_cache():
     logger.info("[AgentLoader] Agent cache cleared")
 
 
+def get_denied_tools_for_child(parent_agent_name: Optional[str]) -> Set[str]:
+    """Return tool names denied to any subagent spawned by parent_agent_name."""
+    denied: Set[str] = {"subagent"}
+    if parent_agent_name:
+        parent_def = get_cached_agent(parent_agent_name)
+        if parent_def and parent_def.tools.deny_tools_for_children:
+            denied.update(parent_def.tools.deny_tools_for_children)
+    return denied
+
+
 def filter_tools_for_agent(
     tools: List[Dict[str, Any]],
-    agent_def: Optional[AgentDefinition]
+    agent_def: Optional[AgentDefinition],
+    denied_tools: Optional[Iterable[str]] = None,
 ) -> List[Dict[str, Any]]:
     """
     按 Agent 定义的工具权限过滤工具 schema 列表（OpenAI tools 格式）。
@@ -322,16 +333,25 @@ def filter_tools_for_agent(
     - allowed 非空 → 白名单模式（仅保留列表内的工具）
     - disallowed 非空 → 黑名单剔除
     未启用 enforce 或 agent_def 为 None → 原样返回（向后兼容）。
+    若传入 denied_tools（如父代理 deny_tools_for_children），无论 enforce 是否开启均剔除。
 
     用途：确保被禁止的工具说明不会上传给 LLM。
     """
+    extra_denied = set(denied_tools or ())
     if not agent_def or not agent_def.tools.enforce:
-        return tools
+        if not extra_denied:
+            return tools
+        return [
+            t for t in tools
+            if (t.get("function") or {}).get("name", "") not in extra_denied
+        ]
 
     perms = agent_def.tools
     filtered: List[Dict[str, Any]] = []
     for tool in tools:
         name = (tool.get("function") or {}).get("name", "")
+        if name in extra_denied:
+            continue
         if perms.allowed and name not in perms.allowed:
             continue
         if perms.disallowed and name in perms.disallowed:
@@ -340,7 +360,11 @@ def filter_tools_for_agent(
     return filtered
 
 
-def check_agent_tool_policy(agent_name: str, tool_name: str) -> Optional[str]:
+def check_agent_tool_policy(
+    agent_name: str,
+    tool_name: str,
+    denied_tools: Optional[Iterable[str]] = None,
+) -> Optional[str]:
     """
     执行层工具策略检查：判断工具是否被 Agent 的权限配置允许执行。
 
@@ -349,6 +373,9 @@ def check_agent_tool_policy(agent_name: str, tool_name: str) -> Optional[str]:
 
     用途：即使 LLM 幻觉调用了未注入 schema 的工具，也在执行入口被拒绝。
     """
+    extra_denied = set(denied_tools or ())
+    if tool_name in extra_denied:
+        return f"Tool '{tool_name}' is denied for child agent '{agent_name or 'subagent'}'"
     if not agent_name:
         return None
     agent_def = get_cached_agent(agent_name)

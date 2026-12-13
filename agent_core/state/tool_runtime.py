@@ -1,11 +1,13 @@
 """Runtime coordination for live tool output streaming and per-tool user abort."""
 
 import threading
-from typing import Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 _lock = threading.Lock()
 _abort_events: Dict[str, threading.Event] = {}
 _output_sinks: Dict[str, Callable[[str, str], None]] = {}
+_subagent_sinks: Dict[str, Callable[[Dict[str, Any]], None]] = {}
+_usage_sinks: Dict[str, Callable[[Dict[str, Any]], None]] = {}
 
 
 def register_tool_abort(tool_id: str) -> threading.Event:
@@ -73,5 +75,65 @@ def emit_tool_output(session_id: Optional[str], tool_id: Optional[str], chunk: s
         return
     try:
         sink(tool_id, chunk)
+    except Exception:
+        pass
+
+
+def register_subagent_sink(session_id: str, sink: Callable[[Dict[str, Any]], None]) -> None:
+    """Register a live subagent event callback for a running session."""
+    if not session_id:
+        return
+    with _lock:
+        _subagent_sinks[session_id] = sink
+
+
+def unregister_subagent_sink(session_id: str) -> None:
+    """Unregister the live subagent event callback for a session."""
+    if not session_id:
+        return
+    with _lock:
+        _subagent_sinks.pop(session_id, None)
+
+
+def emit_subagent_event(session_id: Optional[str], payload: Dict[str, Any]) -> None:
+    """Forward a subagent lifecycle/step event to the session sink if attached."""
+    if not session_id or not isinstance(payload, dict):
+        return
+    with _lock:
+        sink = _subagent_sinks.get(session_id)
+    if sink is None:
+        return
+    try:
+        sink(payload)
+    except Exception:
+        pass
+
+
+def register_usage_sink(session_id: str, sink: Callable[[Dict[str, Any]], None]) -> None:
+    """Register a live usage callback for a running session."""
+    if not session_id:
+        return
+    with _lock:
+        _usage_sinks[session_id] = sink
+
+
+def unregister_usage_sink(session_id: str) -> None:
+    """Unregister the live usage callback for a session."""
+    if not session_id:
+        return
+    with _lock:
+        _usage_sinks.pop(session_id, None)
+
+
+def emit_usage_event(session_id: Optional[str], payload: Dict[str, Any]) -> None:
+    """Forward a live usage update payload (without mutating context occupancy) to the session sink."""
+    if not session_id or not isinstance(payload, dict):
+        return
+    with _lock:
+        sink = _usage_sinks.get(session_id)
+    if sink is None:
+        return
+    try:
+        sink(payload)
     except Exception:
         pass

@@ -12,6 +12,12 @@ from typing import Any, Dict, List, Optional
 
 from ..code_destructive_guard import scan_code_for_destructive_behavior
 from ..query_state_machine import ToolExecutionContext
+from ..state.background_processes import (
+    DEFAULT_OUTPUT_MAX_CHARS,
+    get_background_process_manager,
+    strip_ansi,
+    terminate_process_tree,
+)
 from ..state.tool_runtime import emit_tool_output, is_tool_aborted
 
 logger = logging.getLogger(__name__)
@@ -50,41 +56,7 @@ class ExecutionToolsMixin:
 
     async def _terminate_process(self, process) -> None:
         """尽力终止进程及其子进程"""
-        if process.returncode is not None:
-            return
-
-        try:
-            if os.name == "nt":
-                try:
-                    await asyncio.to_thread(
-                        subprocess.run,
-                        ["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                        capture_output=True,
-                        timeout=5
-                    )
-                except Exception:
-                    process.kill()
-            else:
-                try:
-                    os.killpg(process.pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    return
-                except Exception:
-                    process.terminate()
-                await asyncio.sleep(0.2)
-                if process.returncode is None:
-                    try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except Exception:
-                        process.kill()
-        except ProcessLookupError:
-            return
-        except Exception as e:
-            logger.warning(f"[ToolExecutor] Failed to terminate process tree {process.pid}: {e}")
-            try:
-                process.kill()
-            except Exception:
-                pass
+        await terminate_process_tree(process)
 
 
     async def _run_subprocess_exec(
@@ -128,9 +100,10 @@ class ExecutionToolsMixin:
             if pipe is None:
                 return
             decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+            read_fn = getattr(pipe, "read1", pipe.read)
             try:
                 while True:
-                    raw = pipe.read(4096)
+                    raw = read_fn(4096)
                     if not raw:
                         break
                     text = decoder.decode(raw, final=False)
@@ -304,9 +277,10 @@ class ExecutionToolsMixin:
         self,
         command: str,
         timeout: int = 60000,
-        context: ToolExecutionContext = None
+        context: ToolExecutionContext = None,
+        run_in_background: bool = False,
     ) -> str:
-        """执行 PowerShell 命令"""
+        """执行 PowerShell 命令（支持同步阻塞或后台托管模式）"""
         # The schema drops this tool off Windows. This guard covers the paths that
         # bypass the schema: a replayed history row or a direct RPC call.
         if os.name != "nt":
@@ -327,7 +301,7 @@ class ExecutionToolsMixin:
 
         # 检测 PowerShell 版本
         ps_exe = "pwsh" if self._has_pwsh() else "powershell"
-        
+
         ps_command = [
             ps_exe,
             "-NoLogo",
@@ -336,9 +310,12 @@ class ExecutionToolsMixin:
             "-Command",
             command
         ]
-        
+
+        if run_in_background:
+            return await self._start_background_powershell(command, ps_command, timeout, context)
+
         timeout_sec = timeout / 1000
-        
+
         try:
             returncode, stdout_text, stderr_text = await self._run_subprocess_exec(
                 command=ps_command,
@@ -352,12 +329,12 @@ class ExecutionToolsMixin:
                 output += stdout_text
             if stderr_text:
                 output += f"\n[Error]: {stderr_text}"
-            
+
             if returncode != 0:
                 output += f"\n[Exit Code]: {returncode}"
-            
+
             return output.strip() or "Command completed with no output"
-        
+
         except ToolUserAbortedError as aborted:
             return _format_user_abort_message(aborted.stdout, aborted.stderr)
         except asyncio.CancelledError:
@@ -368,6 +345,220 @@ class ExecutionToolsMixin:
             return "Error: PowerShell not found"
         except Exception as e:
             return f"Error: {str(e)}"
+
+    async def _start_background_powershell(
+        self,
+        command: str,
+        ps_command: List[str],
+        timeout: int,
+        context: Optional[ToolExecutionContext],
+    ) -> str:
+        """Start a long-running PowerShell command under BackgroundProcessManager."""
+        mgr = get_background_process_manager()
+        session_id = getattr(context, "conversation_uuid", None) if context is not None else None
+        tool_id = getattr(context, "current_tool_id", None) if context is not None else None
+
+        try:
+            entry = mgr.spawn(
+                session_id=session_id,
+                argv=ps_command,
+                command_display=command,
+                cwd=self._current_project_path,
+            )
+        except FileNotFoundError:
+            return "Error: PowerShell not found"
+        except Exception as exc:
+            return f"Error: Failed to start background process: {exc}"
+
+        def _flush_live() -> None:
+            if not session_id or not tool_id:
+                return
+            delta = strip_ansi(entry.consume_live_delta())
+            if delta:
+                emit_tool_output(session_id, tool_id, delta)
+
+        startup_wait = min(1.5, max(0.2, float(timeout or 60000) / 1000.0))
+        deadline = time.time() + startup_wait
+
+        try:
+            while time.time() < deadline:
+                _flush_live()
+                if context is not None and context.cancel_event.is_set():
+                    await asyncio.to_thread(mgr.kill_task_sync, session_id, entry.task_id)
+                    mgr.remove(session_id, entry.task_id)
+                    raise asyncio.CancelledError()
+                if tool_id and is_tool_aborted(tool_id):
+                    await asyncio.to_thread(mgr.kill_task_sync, session_id, entry.task_id)
+                    _flush_live()
+                    out, _ = entry.consume_unread(max_chars=DEFAULT_OUTPUT_MAX_CHARS)
+                    mgr.remove(session_id, entry.task_id)
+                    return _format_user_abort_message(out, "")
+                if not entry.is_running():
+                    await asyncio.to_thread(entry.join_reader, 0.4)
+                    _flush_live()
+                    break
+                await asyncio.sleep(0.05)
+        except asyncio.CancelledError:
+            await asyncio.to_thread(mgr.kill_task_sync, session_id, entry.task_id)
+            mgr.remove(session_id, entry.task_id)
+            raise
+
+        _flush_live()
+        out, omitted = entry.consume_unread(max_chars=DEFAULT_OUTPUT_MAX_CHARS)
+        snap = entry.snapshot()
+
+        prefix = f"...[{omitted} earlier chars truncated]...\n" if omitted > 0 else ""
+        rendered = f"{prefix}{out.strip()}" if out.strip() else ""
+
+        if snap["status"] == "exited":
+            rc = snap["exit_code"]
+            if rc != 0:
+                mgr.remove(session_id, entry.task_id)
+                return (
+                    f"Error: Background process exited immediately (exit_code={rc})\n\n"
+                    f"[Output]:\n{rendered or '(no output)'}"
+                )
+            return (
+                f"[Background Process Completed]\n"
+                f"task_id: {entry.task_id}\n"
+                f"pid: {entry.pid}\n"
+                f"exit_code: 0\n\n"
+                f"[Output]:\n{rendered or '(no output)'}"
+            )
+
+        return (
+            f"[Background Process Started]\n"
+            f"task_id: {entry.task_id}\n"
+            f"pid: {entry.pid}\n"
+            f"status: running\n"
+            f"cwd: {entry.cwd}\n\n"
+            f"[Startup Output]:\n{rendered or '(no output yet)'}\n\n"
+            f"Use bg_process(action=\"output\", task_id=\"{entry.task_id}\") to check incremental logs, "
+            f"bg_process(action=\"input\", ...) to send stdin, or "
+            f"bg_process(action=\"kill\", task_id=\"{entry.task_id}\") to stop it."
+        )
+
+    async def _tool_bg_process(
+        self,
+        action: str = "",
+        task_id: str = "",
+        input_text: Optional[str] = None,
+        wait_ms: int = 0,
+        max_chars: int = DEFAULT_OUTPUT_MAX_CHARS,
+        newline: bool = True,
+        context: Optional[ToolExecutionContext] = None,
+    ) -> str:
+        """Unified management tool for background processes: list, output, input, kill."""
+        act = str(action or "").strip().lower()
+        if not act:
+            return "Error: 'action' is required (list, output, input, kill)."
+
+        mgr = get_background_process_manager()
+        session_id = getattr(context, "conversation_uuid", None) if context is not None else None
+        tool_id = getattr(context, "current_tool_id", None) if context is not None else None
+
+        if act == "list":
+            items = mgr.list_session(session_id)
+            if not items:
+                return "No background processes in this session."
+            lines = [f"## Background Processes ({len(items)})"]
+            for item in items:
+                cmd_preview = item["command"].replace("\r", " ").replace("\n", " ")
+                if len(cmd_preview) > 100:
+                    cmd_preview = cmd_preview[:97] + "..."
+                exit_info = (
+                    f" exit_code={item['exit_code']}"
+                    if item["status"] == "exited"
+                    else ""
+                )
+                lines.append(
+                    f"- {item['task_id']} | status={item['status']}{exit_info} | "
+                    f"pid={item['pid']} | elapsed={item['elapsed_s']}s | "
+                    f"unread={item['unread_chars']} chars | cmd={cmd_preview}"
+                )
+            return "\n".join(lines)
+
+        tid = str(task_id or "").strip()
+        if not tid:
+            return f"Error: 'task_id' is required for action='{act}'."
+
+        entry = mgr.get(session_id, tid)
+        if entry is None:
+            return (
+                f"Error: Background task '{tid}' not found in this session. "
+                f"Call bg_process(action=\"list\") to view available tasks."
+            )
+
+        if act == "output":
+            try:
+                wait_sec = min(30.0, max(0.0, float(wait_ms or 0) / 1000.0))
+            except (TypeError, ValueError):
+                wait_sec = 0.0
+
+            if wait_sec > 0:
+                deadline = time.time() + wait_sec
+                while time.time() < deadline:
+                    if context is not None and context.cancel_event.is_set():
+                        raise asyncio.CancelledError()
+                    if tool_id and is_tool_aborted(tool_id):
+                        return "[Interrupted by user] Stopped waiting for background output."
+                    slice_sec = min(0.05, max(0.0, deadline - time.time()))
+                    if await asyncio.to_thread(entry.wait_activity, slice_sec):
+                        break
+
+            if not entry.is_running():
+                await asyncio.to_thread(entry.join_reader, 0.25)
+
+            out, omitted = entry.consume_unread(max_chars=max_chars)
+            snap = entry.snapshot()
+            exit_part = f" | exit_code={snap['exit_code']}" if snap["exit_code"] is not None else ""
+            header = (
+                f"task_id: {snap['task_id']} | status: {snap['status']}{exit_part} | "
+                f"pid: {snap['pid']} | elapsed: {snap['elapsed_s']}s"
+            )
+            prefix = f"...[{omitted} earlier unread chars omitted]...\n" if omitted > 0 else ""
+            body = f"{prefix}{out.strip()}" if out.strip() else "(no new output)"
+            return f"{header}\n\n[Incremental Output]:\n{body}"
+
+        if act == "input":
+            if input_text is None:
+                return "Error: 'input' is required for action='input'."
+            try:
+                written = await asyncio.to_thread(entry.write_stdin, str(input_text), bool(newline))
+            except Exception as exc:
+                return f"Error: Failed to write stdin for '{tid}': {exc}"
+
+            await asyncio.sleep(0.15)
+            if not entry.is_running():
+                await asyncio.to_thread(entry.join_reader, 0.2)
+            out, omitted = entry.consume_unread(max_chars=max_chars)
+            snap = entry.snapshot()
+            exit_part = f" | exit_code={snap['exit_code']}" if snap["exit_code"] is not None else ""
+            msg = f"Sent {written} bytes to {tid} (status={snap['status']}{exit_part})."
+            if out.strip():
+                prefix = f"...[{omitted} earlier unread chars omitted]...\n" if omitted > 0 else ""
+                msg += f"\n\n[Output]:\n{prefix}{out.strip()}"
+            return msg
+
+        if act == "kill":
+            killed_entry = await asyncio.to_thread(mgr.kill_task_sync, session_id, tid)
+            if killed_entry is None:
+                return f"Error: Background task '{tid}' not found."
+            out, omitted = killed_entry.consume_unread(max_chars=max_chars)
+            snap = killed_entry.snapshot()
+            lines = [
+                "[Background Process Terminated]",
+                f"task_id: {snap['task_id']}",
+                f"pid: {snap['pid']}",
+                f"exit_code: {snap['exit_code']}",
+                f"elapsed: {snap['elapsed_s']}s",
+            ]
+            if out.strip():
+                prefix = f"...[{omitted} earlier unread chars omitted]...\n" if omitted > 0 else ""
+                lines.append(f"\n[Final Output]:\n{prefix}{out.strip()}")
+            return "\n".join(lines)
+
+        return f"Error: Unknown bg_process action '{action}'. Valid actions: list, output, input, kill."
 
 
     def _has_pwsh(self) -> bool:

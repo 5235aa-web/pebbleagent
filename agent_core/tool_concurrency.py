@@ -73,6 +73,9 @@ READ_ONLY_TOOLS: Set[str] = {
     
     # LSP 代码智能（只读）
     "lsp",
+
+    # 只读子代理委派（内部仅允许只读工具，可并发调研）
+    "subagent",
 }
 
 # 写操作工具列表 - 必须串行执行
@@ -86,6 +89,7 @@ WRITE_TOOLS: Set[str] = {
     # 代码执行
     "execute_code",
     "powershell",
+    "bg_process",
     
     # 技能加载
     "load_skill",
@@ -145,6 +149,8 @@ def check_powershell_safety(args: Dict[str, Any]) -> bool:
     """
     检查 PowerShell 命令是否安全并发
     """
+    if args.get("run_in_background"):
+        return False
     command = args.get("command", "")
     
     # 只读命令模式

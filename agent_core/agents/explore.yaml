@@ -1,0 +1,34 @@
+# Explore Subagent - Fast Read-Only Codebase Investigator
+
+name: explore
+description: Read-only subagent for broad codebase exploration, tracing call chains, and locating symbols across multiple files.
+
+model: inherit
+temperature: 0.3
+
+behavior:
+  professional_tone: true
+  auto_execute: false
+  verbosity: concise
+
+tools:
+  enforce: true
+  allowed:
+    - read_file
+    - grep
+    - glob
+    - ls
+    - lsp
+    - git_status
+    - git_log
+    - git_diff
+  deny_tools_for_children:
+    - subagent
+
+system_prompt_file: explore_prompt.md
+skills: []
+
+meta:
+  version: "1.0"
+  author: "Pebble"
+  source: "built-in"

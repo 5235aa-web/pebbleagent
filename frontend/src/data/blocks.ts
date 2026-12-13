@@ -48,6 +48,11 @@ export type MessageSegment =
       block: Extract<Block, { kind: 'tool' }>
     }
   | {
+      kind: 'subagent'
+      id: string
+      block: Extract<Block, { kind: 'tool' }>
+    }
+  | {
       kind: 'prose'
       id: string
       block: Block
@@ -127,6 +132,7 @@ export function groupMessageSegments(blocks: Block[], streaming: boolean): Messa
   type RawSegment =
     | { kind: 'process'; id: string; blocks: ProcessBlock[] }
     | { kind: 'terminal'; id: string; block: Extract<Block, { kind: 'tool' }> }
+    | { kind: 'subagent'; id: string; block: Extract<Block, { kind: 'tool' }> }
     | { kind: 'prose'; id: string; block: Block }
 
   const rawSegments: RawSegment[] = []
@@ -149,6 +155,15 @@ export function groupMessageSegments(blocks: Block[], streaming: boolean): Messa
       rawSegments.push({
         kind: 'terminal',
         id: `term-${b.id}`,
+        block: b
+      })
+      continue
+    }
+    if (b.kind === 'tool' && b.call.name.toLowerCase() === 'subagent') {
+      flushProcess()
+      rawSegments.push({
+        kind: 'subagent',
+        id: `sub-${b.id}`,
         block: b
       })
       continue
@@ -197,6 +212,13 @@ export function groupMessageSegments(blocks: Block[], streaming: boolean): Messa
     if (seg.kind === 'terminal') {
       return {
         kind: 'terminal',
+        id: seg.id,
+        block: seg.block
+      }
+    }
+    if (seg.kind === 'subagent') {
+      return {
+        kind: 'subagent',
         id: seg.id,
         block: seg.block
       }
