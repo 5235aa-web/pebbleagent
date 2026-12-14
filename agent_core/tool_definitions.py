@@ -624,8 +624,9 @@ def get_tools_definition() -> List[Dict[str, Any]]:
                     "内置桌面真实浏览器（WebView2，保留登录态与 Cookie，支持多标签页与视觉截图）。通过 action + params 调度子功能：\n"
                     "- search {query, engine?, tab_id?} — 联网搜索（默认 Google；遇人机验证立即停止并提示用户手动完成；仅非验证加载失败时降级 Bing 国际版）\n"
                     "- navigate {url, wait_ms?, tab_id?} — 打开 http/https 页面并返回 [ref] 与可见文本\n"
-                    "- snapshot {offset?, limit?, text_offset?, max_text?, tab_id?} — 读取/分页获取当前页 [ref]、<select> 选项及正文\n"
+                    "- snapshot {offset?, limit?, text_offset?, max_text?, tab_id?} — 读取/分页获取当前页 [ref]、<select> 选项及正文（同时自动附带新增的控制台报错、未捕获异常与 4xx/5xx 网络失败）\n"
                     "- screenshot {tab_id?} — 截取 PNG 视觉截图附入对话供看图（返回图像尺寸与 CSS 视口/DPR）\n"
+                    "- logs {only_new?, include_warnings?, clear?, limit?, tab_id?} — 查看当前标签页缓冲的 Console 报错/警告、未捕获 JS 异常与 4xx/5xx 失败请求\n"
                     "- click {ref|selector|(x,y,coordinate_space?), button?, double_click?, tab_id?} — 点击元素或视口坐标\n"
                     "- hover {ref|selector|(x,y,coordinate_space?), tab_id?} — 鼠标悬停触发菜单/Tooltip\n"
                     "- press_key {key, ref|selector?, tab_id?} — 发送真实按键或组合键（Escape/Tab/Enter/ArrowDown/PageDown/Ctrl+A 等）\n"
@@ -647,6 +648,7 @@ def get_tools_definition() -> List[Dict[str, Any]]:
                                 "navigate",
                                 "snapshot",
                                 "screenshot",
+                                "logs",
                                 "click",
                                 "hover",
                                 "press_key",

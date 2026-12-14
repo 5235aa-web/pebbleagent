@@ -239,10 +239,8 @@ pub trait TaskSink {
     fn on_tool_start(&mut self, _name: &str) {}
     fn on_tool_complete(&mut self, _name: &str, _status: &str, _duration_s: f64) {}
     fn on_notice(&mut self, _msg: &str) {}
+    fn on_idle_tick(&mut self) {}
 }
-
-pub struct NullTaskSink;
-impl TaskSink for NullTaskSink {}
 
 pub fn execute_prompt(
     client: &mut RpcClient,
@@ -250,6 +248,13 @@ pub fn execute_prompt(
     interrupted_flag: Option<&AtomicBool>,
     sink: &mut dyn TaskSink,
 ) -> Result<TaskResult, (u8, String)> {
+    if interrupted_flag
+        .map(|f| f.load(Ordering::SeqCst))
+        .unwrap_or(false)
+    {
+        return Err((130, "Task interrupted before start".to_string()));
+    }
+
     if let Some(agent_name) = &req.agent {
         let res = client
             .request(
@@ -330,6 +335,25 @@ pub fn execute_prompt(
 
     sink.on_session(&sid, req.project_path.as_deref());
 
+    if interrupted_flag
+        .map(|f| f.load(Ordering::SeqCst))
+        .unwrap_or(false)
+    {
+        return Ok(TaskResult {
+            ok: false,
+            session_id: sid,
+            project_path: req.project_path.clone(),
+            text: String::new(),
+            reasoning: None,
+            tool_calls: Vec::new(),
+            usage: None,
+            interrupted: true,
+            timed_out: false,
+            error: Some("Task interrupted".to_string()),
+            duration_ms: 0,
+        });
+    }
+
     let mut submit_params = json!({
         "session_id": sid,
         "text": req.prompt,
@@ -401,7 +425,10 @@ pub fn execute_prompt(
 
         let ev = match client.next_event(Duration::from_millis(120)) {
             Ok(Some(ev)) => ev,
-            Ok(None) => continue,
+            Ok(None) => {
+                sink.on_idle_tick();
+                continue;
+            }
             Err(e) => {
                 final_error = Some(e.to_string());
                 break;

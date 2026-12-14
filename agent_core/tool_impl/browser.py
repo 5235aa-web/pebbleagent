@@ -235,7 +235,57 @@ def _format_snapshot(
                 f"... (showing text {text_offset}-{text_end} of {text_length} chars; call browser_snapshot(text_offset={text_end}) for more)"
             )
 
+    runtime_errors = snap.get("runtimeErrors")
+    if isinstance(runtime_errors, dict) and runtime_errors.get("entries"):
+        parts.append(f"\n{_format_runtime_logs(runtime_errors, heading_prefix='Runtime Errors', only_new_label=True)}")
+
     return "\n".join(parts)
+
+
+def _format_log_entry_line(entry: Dict[str, Any]) -> str:
+    kind = str(entry.get("kind") or "console")
+    level = str(entry.get("level") or "error")
+    msg = str(entry.get("message") or "").strip()
+    url = str(entry.get("url") or "").strip()
+    method = str(entry.get("method") or "").strip()
+    res_type = str(entry.get("resourceType") or entry.get("resource_type") or "").strip()
+    line = entry.get("line")
+    col = entry.get("column")
+
+    tag = f"[{kind}]" if kind == "network" or kind == "exception" else f"[{kind}:{level}]"
+    if kind == "network":
+        req_part = f"{method} {url}".strip() if (method or url) else ""
+        type_part = f" ({res_type})" if res_type else ""
+        detail = f"{msg} — {req_part}{type_part}".strip(" —")
+        return f"- {tag} {detail}"
+
+    loc = ""
+    if url:
+        loc = url
+        if isinstance(line, int) and line > 0:
+            loc += f":{line}"
+            if isinstance(col, int) and col > 0:
+                loc += f":{col}"
+    return f"- {tag} {msg}" + (f" ({loc})" if loc else "")
+
+
+def _format_runtime_logs(
+    logs_data: Dict[str, Any],
+    *,
+    heading_prefix: str = "Browser Runtime Logs",
+    only_new_label: bool = False,
+) -> str:
+    entries = logs_data.get("entries") or []
+    count = len(entries)
+    suffix = " new" if only_new_label else ""
+    lines = [f"### {heading_prefix} ({count}{suffix}):"]
+    for item in entries:
+        if isinstance(item, dict):
+            lines.append(_format_log_entry_line(item))
+    total_buf = int(logs_data.get("totalBuffered") or logs_data.get("total_buffered") or count)
+    if only_new_label and total_buf > count:
+        lines.append(f"... ({total_buf} total buffered; call browser(action='logs') to inspect all)")
+    return "\n".join(lines)
 
 
 _NAMED_KEYS: Dict[str, tuple[str, str, int, str]] = {
@@ -382,6 +432,30 @@ class BrowserToolsMixin:
             params["tab_id"] = tab_id
         return await _call_bridge("cdp", params)
 
+    async def _fetch_tab_logs(
+        self,
+        tab_id: Optional[str] = None,
+        only_new: bool = True,
+        include_warnings: bool = False,
+        clear: bool = False,
+        limit: int = 20,
+    ) -> Optional[Dict[str, Any]]:
+        params: Dict[str, Any] = {
+            "only_new": bool(only_new),
+            "include_warnings": bool(include_warnings),
+            "clear": bool(clear),
+            "limit": max(1, min(int(limit), 150)),
+        }
+        if tab_id:
+            params["tab_id"] = tab_id
+        try:
+            res = await _call_bridge("get_logs", params)
+            return res if isinstance(res, dict) else None
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return None
+
     async def _browser_snapshot_data(
         self,
         tab_id: Optional[str] = None,
@@ -389,6 +463,7 @@ class BrowserToolsMixin:
         limit: int = _SNAPSHOT_DEFAULT_LIMIT,
         text_offset: int = 0,
         max_text: int = _SNAPSHOT_DEFAULT_TEXT,
+        include_logs: bool = True,
     ) -> Any:
         script = _build_snapshot_js(
             offset=offset,
@@ -396,7 +471,17 @@ class BrowserToolsMixin:
             text_offset=text_offset,
             max_text=max_text,
         )
-        return await self._eval_in_tab(script, tab_id=tab_id)
+        snap = await self._eval_in_tab(script, tab_id=tab_id)
+        if include_logs and isinstance(snap, dict):
+            logs_data = await self._fetch_tab_logs(
+                tab_id=tab_id,
+                only_new=True,
+                include_warnings=False,
+                limit=15,
+            )
+            if isinstance(logs_data, dict) and logs_data.get("entries"):
+                snap["runtimeErrors"] = logs_data
+        return snap
 
     async def _resolve_css_point(
         self,
@@ -459,7 +544,7 @@ class BrowserToolsMixin:
         if resolved_tab:
             eval_params["tab_id"] = resolved_tab
         results = await _call_bridge("eval", eval_params)
-        snap = await self._browser_snapshot_data(tab_id=resolved_tab)
+        snap = await self._browser_snapshot_data(tab_id=resolved_tab, include_logs=False)
         parsed = results if isinstance(results, list) else []
 
         if not isinstance(snap, dict):
@@ -626,6 +711,20 @@ class BrowserToolsMixin:
                     "tab_id": tid,
                 })
 
+            err_section = ""
+            logs_data = await self._fetch_tab_logs(
+                tab_id=tid or tab_id,
+                only_new=True,
+                include_warnings=False,
+                limit=15,
+            )
+            if isinstance(logs_data, dict) and logs_data.get("entries"):
+                err_section = "\n\n" + _format_runtime_logs(
+                    logs_data,
+                    heading_prefix="Runtime Errors",
+                    only_new_label=True,
+                )
+
             kb = max(1, round(byte_len / 1024))
             dims = f", {img_w}x{img_h}px" if img_w and img_h else ""
             return (
@@ -635,6 +734,7 @@ class BrowserToolsMixin:
                 f"Title: {title}\n"
                 f"URL: {url}\n"
                 f"Image has been attached to the conversation for visual inspection."
+                f"{err_section}"
             )
         except asyncio.CancelledError:
             raise
@@ -1172,6 +1272,54 @@ class BrowserToolsMixin:
             logger.warning(f"[BrowserCloseTab] failed: {e}")
             return f"Error: Failed to close tab: {e}"
 
+    async def _tool_browser_logs(
+        self,
+        only_new: bool = False,
+        include_warnings: bool = True,
+        clear: bool = False,
+        limit: int = 60,
+        tab_id: Optional[str] = None,
+    ) -> str:
+        """Inspect buffered console errors/warnings, uncaught exceptions, and failed 4xx/5xx network requests."""
+        try:
+            params: Dict[str, Any] = {
+                "only_new": bool(only_new),
+                "include_warnings": bool(include_warnings),
+                "clear": bool(clear),
+                "limit": max(1, min(int(limit), 150)),
+            }
+            if tab_id:
+                params["tab_id"] = tab_id
+            data = await _call_bridge("get_logs", params)
+            if not isinstance(data, dict):
+                return f"## Browser Runtime Logs\n{data}"
+
+            tid = str(data.get("tabId") or tab_id or "active")
+            url = str(data.get("url") or "")
+            total_buf = int(data.get("totalBuffered") or data.get("total_buffered") or 0)
+            entries = data.get("entries") or []
+            err_cnt = int(data.get("errorCount") or data.get("error_count") or 0)
+            warn_cnt = int(data.get("warningCount") or data.get("warning_count") or 0)
+            net_cnt = int(data.get("networkErrorCount") or data.get("network_error_count") or 0)
+
+            header = [f"## Browser Runtime Logs (tab: {tid})"]
+            if url:
+                header.append(f"URL: {url}")
+            header.append(
+                f"Returned: {len(entries)} (errors: {err_cnt}, network_errors: {net_cnt}, warnings: {warn_cnt}; buffered: {total_buf})"
+            )
+            if not entries:
+                header.append("\nNo matching console errors, uncaught exceptions, or failed network requests recorded.")
+                return "\n".join(header)
+
+            body = _format_runtime_logs(data, heading_prefix="Entries", only_new_label=bool(only_new))
+            return "\n".join(header) + "\n\n" + body
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.warning(f"[BrowserLogs] failed: {e}")
+            return f"Error: Failed to read browser logs: {e}"
+
     async def _tool_browser(
         self,
         action: str = "",
@@ -1215,6 +1363,7 @@ READONLY_BROWSER_ACTIONS = frozenset({
     "navigate",
     "snapshot",
     "screenshot",
+    "logs",
     "scroll",
     "wait",
     "back",
@@ -1261,6 +1410,13 @@ _BROWSER_ACTION_SPECS: Dict[str, Dict[str, Any]] = {
         "signature": "tab_id?: str",
         "example": '{"action": "screenshot", "params": {}}',
         "summary": "Capture a PNG screenshot and attach it for vision inspection (with CSS viewport size & DPR).",
+    },
+    "logs": {
+        "handler": "_tool_browser_logs",
+        "params": {"only_new", "include_warnings", "clear", "limit", "tab_id"},
+        "signature": "only_new?: bool=false, include_warnings?: bool=true, clear?: bool=false, limit?: int=60, tab_id?: str",
+        "example": '{"action": "logs", "params": {"only_new": false, "include_warnings": true}}',
+        "summary": "Read buffered browser console errors/warnings, uncaught JS exceptions, and failed 4xx/5xx network requests.",
     },
     "click": {
         "handler": "_tool_browser_click",

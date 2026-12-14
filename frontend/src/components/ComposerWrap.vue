@@ -276,16 +276,6 @@
                           >{{ tab.label }}</button>
                         </div>
                       </div>
-                      <div class="subm-summary">
-                        <span class="subm-sum-item" :class="{ custom: llm.subagentModels.explore.mode === 'custom', unready: !llm.subagentModels.explore.ready }">
-                          <span class="subm-sum-k">Explore</span>
-                          <span class="subm-sum-v">{{ formatSubagentShort(llm.subagentModels.explore) }}</span>
-                        </span>
-                        <span class="subm-sum-item" :class="{ custom: llm.subagentModels.code_review.mode === 'custom', unready: !llm.subagentModels.code_review.ready }">
-                          <span class="subm-sum-k">Review</span>
-                          <span class="subm-sum-v">{{ formatSubagentShort(llm.subagentModels.code_review) }}</span>
-                        </span>
-                      </div>
                     </div>
 
                     <div class="mm-body" v-if="llm.providers.length">

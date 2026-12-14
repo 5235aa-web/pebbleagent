@@ -183,6 +183,18 @@ export async function handleBrowserCommand(payload: Record<string, unknown>): Pr
       const info = await tauriInvoke<BrowserInfoPayload>('browser_get_info', { tabId })
       applyBrowserInfo(info)
       result = info
+    } else if (action === 'get_logs') {
+      const onlyNew = typeof params.only_new === 'boolean' ? params.only_new : false
+      const includeWarnings = typeof params.include_warnings === 'boolean' ? params.include_warnings : true
+      const clear = typeof params.clear === 'boolean' ? params.clear : false
+      const limit = typeof params.limit === 'number' ? params.limit : undefined
+      result = await tauriInvoke<unknown>('browser_get_logs', {
+        tabId,
+        onlyNew,
+        includeWarnings,
+        clear,
+        limit
+      })
     } else if (action === 'show') {
       openEmbeddedBrowser()
       result = { open: true }

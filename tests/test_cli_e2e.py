@@ -426,6 +426,145 @@ def main():
             m_unk = mcp_call({"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "no_such_tool", "arguments": {}}})
             check("mcp unknown tool returns JSON-RPC -32602", m_unk.get("error", {}).get("code") == -32602, m_unk)
 
+            # Progress notifications when _meta.progressToken is supplied
+            mcp_proc.stdin.write(json.dumps({
+                "jsonrpc": "2.0",
+                "id": 11,
+                "method": "tools/call",
+                "params": {
+                    "_meta": {"progressToken": "tok-prog-1"},
+                    "name": "pebble_run_task",
+                    "arguments": {"prompt": "hello progress", "permission_mode": "read-only"},
+                },
+            }) + "\n")
+            mcp_proc.stdin.flush()
+            progress_notes = []
+            prog_resp = None
+            while True:
+                line = mcp_proc.stdout.readline()
+                assert line, "EOF waiting for progress test response"
+                msg = json.loads(line)
+                if msg.get("method") == "notifications/progress":
+                    progress_notes.append(msg)
+                elif msg.get("id") == 11:
+                    prog_resp = msg
+                    break
+            prog_vals = [n.get("params", {}).get("progress") for n in progress_notes]
+            prog_msgs = [n.get("params", {}).get("message", "") for n in progress_notes]
+            check(
+                "mcp emits monotonic notifications/progress with progressToken",
+                bool(prog_resp)
+                and prog_resp.get("result", {}).get("isError") is False
+                and len(progress_notes) >= 3
+                and all(n.get("params", {}).get("progressToken") == "tok-prog-1" for n in progress_notes)
+                and all(isinstance(v, (int, float)) for v in prog_vals)
+                and prog_vals == sorted(prog_vals) and len(set(prog_vals)) == len(prog_vals)
+                and any("read_file" in m for m in prog_msgs),
+                (progress_notes, prog_resp),
+            )
+
+            # notifications/cancelled interrupts running task and suppresses its response
+            prev_interrupts = len(recorded_interrupts)
+            mcp_proc.stdin.write(json.dumps({
+                "jsonrpc": "2.0",
+                "id": 12,
+                "method": "tools/call",
+                "params": {
+                    "_meta": {"progressToken": "tok-cancel-1"},
+                    "name": "pebble_run_task",
+                    "arguments": {"prompt": "TRIGGER_SLOW", "timeout_seconds": 30},
+                },
+            }) + "\n")
+            mcp_proc.stdin.flush()
+            first_note = json.loads(mcp_proc.stdout.readline())
+            check(
+                "mcp slow task reports initial progress before cancel",
+                first_note.get("method") == "notifications/progress"
+                and first_note.get("params", {}).get("progressToken") == "tok-cancel-1",
+                first_note,
+            )
+            mcp_proc.stdin.write(json.dumps({
+                "jsonrpc": "2.0",
+                "method": "notifications/cancelled",
+                "params": {"requestId": 12, "reason": "user abort"},
+            }) + "\n")
+            mcp_proc.stdin.write(json.dumps({
+                "jsonrpc": "2.0",
+                "id": 13,
+                "method": "ping",
+            }) + "\n")
+            mcp_proc.stdin.flush()
+            saw_cancelled_resp = False
+            ping_after_cancel = None
+            t_cancel_start = time.time()
+            while time.time() - t_cancel_start < 10:
+                line = mcp_proc.stdout.readline()
+                assert line, "EOF waiting for ping after cancel"
+                msg = json.loads(line)
+                if msg.get("id") == 12:
+                    saw_cancelled_resp = True
+                elif msg.get("id") == 13:
+                    ping_after_cancel = msg
+                    break
+            # Give worker a brief moment to propagate session.interrupt if ping returned ahead of gateway callback
+            deadline_wait = time.time() + 3.0
+            while len(recorded_interrupts) <= prev_interrupts and time.time() < deadline_wait:
+                time.sleep(0.05)
+            check(
+                "mcp notifications/cancelled triggers session.interrupt and stays responsive",
+                len(recorded_interrupts) > prev_interrupts
+                and ping_after_cancel == {"jsonrpc": "2.0", "id": 13, "result": {}}
+                and not saw_cancelled_resp,
+                (recorded_interrupts, ping_after_cancel, saw_cancelled_resp),
+            )
+
+            # Concurrent pebble_interrupt_session on same stdio connection while pebble_run_task is running
+            mcp_proc.stdin.write(json.dumps({
+                "jsonrpc": "2.0",
+                "id": 14,
+                "method": "tools/call",
+                "params": {
+                    "_meta": {"progressToken": "tok-conc-1"},
+                    "name": "pebble_run_task",
+                    "arguments": {"prompt": "TRIGGER_SLOW", "timeout_seconds": 30},
+                },
+            }) + "\n")
+            mcp_proc.stdin.flush()
+            conc_note = json.loads(mcp_proc.stdout.readline())
+            check(
+                "mcp concurrent slow task started",
+                conc_note.get("method") == "notifications/progress"
+                and conc_note.get("params", {}).get("progressToken") == "tok-conc-1",
+                conc_note,
+            )
+            mcp_proc.stdin.write(json.dumps({
+                "jsonrpc": "2.0",
+                "id": 15,
+                "method": "tools/call",
+                "params": {"name": "pebble_interrupt_session", "arguments": {}},
+            }) + "\n")
+            mcp_proc.stdin.flush()
+            resp_14 = None
+            resp_15 = None
+            t_conc_start = time.time()
+            while (resp_14 is None or resp_15 is None) and time.time() - t_conc_start < 10:
+                line = mcp_proc.stdout.readline()
+                assert line, "EOF waiting for concurrent interrupt responses"
+                msg = json.loads(line)
+                if msg.get("id") == 14:
+                    resp_14 = msg
+                elif msg.get("id") == 15:
+                    resp_15 = msg
+            check(
+                "mcp concurrent pebble_interrupt_session interrupts active task",
+                bool(resp_15)
+                and resp_15.get("result", {}).get("isError") is False
+                and bool(resp_14)
+                and resp_14.get("result", {}).get("isError") is True
+                and resp_14.get("result", {}).get("structuredContent", {}).get("interrupted") is True,
+                (resp_14, resp_15),
+            )
+
             mcp_proc.stdin.close()
             check("mcp exits cleanly on stdin EOF", mcp_proc.wait(timeout=10) == 0)
         finally:

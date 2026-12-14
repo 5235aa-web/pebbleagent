@@ -1,15 +1,21 @@
-use crate::backend::ManagedBackend;
+use crate::backend::{read_gateway_token, resolve_data_dir, ManagedBackend};
+use crate::client::RpcClient;
 use crate::ops::{
     canonical_project_path, connect_gateway_with_holder, execute_prompt, query_models_redacted,
-    query_status, CommonOpts, NullTaskSink, PermissionMode, TaskRequest,
+    query_status, CommonOpts, PermissionMode, TaskRequest, TaskSink,
 };
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
 
 const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 const DEFAULT_PROTOCOL_VERSION: &str = "2024-11-05";
 
+#[derive(Clone)]
 pub struct McpConfig {
     pub common: CommonOpts,
     pub default_permission_mode: PermissionMode,
@@ -22,17 +28,175 @@ struct McpState {
     active_session_id: Option<String>,
 }
 
+#[derive(Clone)]
+struct McpWriter {
+    out: Arc<Mutex<io::BufWriter<io::Stdout>>>,
+}
+
+impl McpWriter {
+    fn new(stdout: io::Stdout) -> Self {
+        Self {
+            out: Arc::new(Mutex::new(io::BufWriter::new(stdout))),
+        }
+    }
+
+    fn write_line(&self, val: &Value) -> io::Result<()> {
+        let serialized = serde_json::to_string(val)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+        let mut guard = self.out.lock().unwrap_or_else(|e| e.into_inner());
+        guard.write_all(serialized.as_bytes())?;
+        guard.write_all(b"\n")?;
+        guard.flush()
+    }
+
+    fn send_progress(&self, token: &Value, progress: u64, message: &str) {
+        let note = json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/progress",
+            "params": {
+                "progressToken": token,
+                "progress": progress,
+                "message": message,
+            }
+        });
+        let _ = self.write_line(&note);
+    }
+}
+
+#[derive(Default)]
+struct InFlightRequest {
+    cancel_flag: AtomicBool,
+    cancelled_by_notification: AtomicBool,
+    session_id: Mutex<Option<String>>,
+}
+
+struct InFlightGuard {
+    map: Arc<Mutex<HashMap<String, Arc<InFlightRequest>>>>,
+    key: String,
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        let mut guard = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        guard.remove(&self.key);
+    }
+}
+
+struct McpTaskSink {
+    writer: McpWriter,
+    progress_token: Option<Value>,
+    entry: Arc<InFlightRequest>,
+    started: Instant,
+    last_emit: Option<Instant>,
+    progress_seq: u64,
+    active_tool: Option<String>,
+    thinking_chars: usize,
+    answer_chars: usize,
+}
+
+impl McpTaskSink {
+    fn new(writer: McpWriter, progress_token: Option<Value>, entry: Arc<InFlightRequest>) -> Self {
+        Self {
+            writer,
+            progress_token,
+            entry,
+            started: Instant::now(),
+            last_emit: None,
+            progress_seq: 0,
+            active_tool: None,
+            thinking_chars: 0,
+            answer_chars: 0,
+        }
+    }
+
+    fn emit_progress(&mut self, msg: &str, force: bool) {
+        if self.entry.cancelled_by_notification.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(token) = self.progress_token.as_ref() else {
+            return;
+        };
+        if !force {
+            if let Some(last) = self.last_emit {
+                if last.elapsed() < Duration::from_secs(2) {
+                    return;
+                }
+            }
+        }
+        self.progress_seq += 1;
+        self.last_emit = Some(Instant::now());
+        self.writer.send_progress(token, self.progress_seq, msg);
+    }
+}
+
+impl TaskSink for McpTaskSink {
+    fn on_session(&mut self, session_id: &str, _project_path: Option<&str>) {
+        if let Ok(mut sid_guard) = self.entry.session_id.lock() {
+            *sid_guard = Some(session_id.to_string());
+        }
+        self.emit_progress(&format!("Session {session_id} started"), true);
+    }
+
+    fn on_thinking_delta(&mut self, chunk: &str) {
+        self.thinking_chars += chunk.chars().count();
+        let chars = self.thinking_chars;
+        self.emit_progress(&format!("Thinking... ({chars} chars)"), false);
+    }
+
+    fn on_message_delta(&mut self, chunk: &str) {
+        self.answer_chars += chunk.chars().count();
+        let chars = self.answer_chars;
+        self.emit_progress(&format!("Generating response... ({chars} chars)"), false);
+    }
+
+    fn on_tool_start(&mut self, name: &str) {
+        self.active_tool = Some(name.to_string());
+        self.emit_progress(&format!("Running tool: {name}"), true);
+    }
+
+    fn on_tool_complete(&mut self, name: &str, status: &str, duration_s: f64) {
+        self.active_tool = None;
+        self.emit_progress(&format!("Tool {name} {status} ({duration_s:.1}s)"), true);
+    }
+
+    fn on_notice(&mut self, msg: &str) {
+        self.emit_progress(msg, true);
+    }
+
+    fn on_idle_tick(&mut self) {
+        let should_heartbeat = self
+            .last_emit
+            .map(|t| t.elapsed() >= Duration::from_secs(3))
+            .unwrap_or_else(|| self.started.elapsed() >= Duration::from_secs(3));
+        if !should_heartbeat {
+            return;
+        }
+        let elapsed = self.started.elapsed().as_secs();
+        if let Some(tool) = self.active_tool.clone() {
+            self.emit_progress(&format!("Waiting for tool {tool} ({elapsed}s)..."), true);
+        } else {
+            self.emit_progress(&format!("Working ({elapsed}s)..."), true);
+        }
+    }
+}
+
 pub fn serve_stdio(cfg: McpConfig) -> u8 {
     let stdin = io::stdin();
-    let stdout = io::stdout();
-    let mut out = io::BufWriter::new(stdout.lock());
-    let mut state = McpState::default();
+    let writer = McpWriter::new(io::stdout());
+    let cfg = Arc::new(cfg);
+    let state = Arc::new(Mutex::new(McpState::default()));
+    let in_flight: Arc<Mutex<HashMap<String, Arc<InFlightRequest>>>> =
+        Arc::new(Mutex::new(HashMap::new()));
+    let mut workers: Vec<thread::JoinHandle<()>> = Vec::new();
 
     for line_res in stdin.lock().lines() {
+        workers.retain(|h| !h.is_finished());
+
         let line = match line_res {
             Ok(l) => l,
             Err(e) => {
                 eprintln!("[pebble-mcp] stdin read error: {e}");
+                join_workers(workers);
                 return 1;
             }
         };
@@ -49,61 +213,151 @@ pub fn serve_stdio(cfg: McpConfig) -> u8 {
                     "id": Value::Null,
                     "error": { "code": -32700, "message": format!("Parse error: {e}") }
                 });
-                if write_line(&mut out, &err_resp).is_err() {
+                if writer.write_line(&err_resp).is_err() {
+                    join_workers(workers);
                     return 1;
                 }
                 continue;
             }
         };
 
-        let Some(id) = req.get("id").cloned() else {
-            // JSON-RPC notification (e.g. notifications/initialized, notifications/cancelled) -> no response.
-            continue;
-        };
-
         let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
         let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
 
-        let resp = match handle_mcp_request(method, &params, &cfg, &mut state) {
-            Ok(result) => json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "result": result,
-            }),
-            Err((code, message)) => json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "error": { "code": code, "message": message },
-            }),
+        let Some(id) = req.get("id").cloned() else {
+            if method == "notifications/cancelled" {
+                handle_cancellation_notification(&params, &cfg, &in_flight);
+            }
+            continue;
         };
 
-        if write_line(&mut out, &resp).is_err() {
+        if method == "tools/call" {
+            let cfg_cl = Arc::clone(&cfg);
+            let state_cl = Arc::clone(&state);
+            let writer_cl = writer.clone();
+            let in_flight_cl = Arc::clone(&in_flight);
+            let entry = Arc::new(InFlightRequest::default());
+            let id_key = canonical_id_key(&id);
+
+            if let Some(ref key) = id_key {
+                let mut guard = in_flight.lock().unwrap_or_else(|e| e.into_inner());
+                guard.insert(key.clone(), Arc::clone(&entry));
+            }
+
+            let handle = thread::spawn(move || {
+                let _guard = id_key.map(|key| InFlightGuard {
+                    map: in_flight_cl,
+                    key,
+                });
+                let outcome = handle_tools_call(&params, &cfg_cl, &state_cl, &writer_cl, &entry);
+                if entry.cancelled_by_notification.load(Ordering::SeqCst) {
+                    return;
+                }
+                let resp = format_jsonrpc_response(id, outcome);
+                let _ = writer_cl.write_line(&resp);
+            });
+            workers.push(handle);
+            continue;
+        }
+
+        let outcome = handle_fast_request(method, &params);
+        let resp = format_jsonrpc_response(id, outcome);
+        if writer.write_line(&resp).is_err() {
+            join_workers(workers);
             return 1;
         }
     }
 
+    join_workers(workers);
     0
 }
 
-fn write_line(out: &mut dyn Write, val: &Value) -> io::Result<()> {
-    let serialized = serde_json::to_string(val)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
-    out.write_all(serialized.as_bytes())?;
-    out.write_all(b"\n")?;
-    out.flush()
+fn join_workers(workers: Vec<thread::JoinHandle<()>>) {
+    for h in workers {
+        let _ = h.join();
+    }
 }
 
-fn handle_mcp_request(
-    method: &str,
+fn canonical_id_key(id: &Value) -> Option<String> {
+    match id {
+        Value::String(_) | Value::Number(_) => serde_json::to_string(id).ok(),
+        _ => None,
+    }
+}
+
+fn format_jsonrpc_response(id: Value, outcome: Result<Value, (i32, String)>) -> Value {
+    match outcome {
+        Ok(result) => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": result,
+        }),
+        Err((code, message)) => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": code, "message": message },
+        }),
+    }
+}
+
+fn handle_cancellation_notification(
     params: &Value,
     cfg: &McpConfig,
-    state: &mut McpState,
-) -> Result<Value, (i32, String)> {
+    in_flight: &Arc<Mutex<HashMap<String, Arc<InFlightRequest>>>>,
+) {
+    let Some(id_key) = params.get("requestId").and_then(canonical_id_key) else {
+        return;
+    };
+    let entry = {
+        let guard = in_flight.lock().unwrap_or_else(|e| e.into_inner());
+        guard.get(&id_key).cloned()
+    };
+    let Some(entry) = entry else {
+        return;
+    };
+
+    entry
+        .cancelled_by_notification
+        .store(true, Ordering::SeqCst);
+    entry.cancel_flag.store(true, Ordering::SeqCst);
+
+    let maybe_sid = entry
+        .session_id
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if let Some(sid) = maybe_sid {
+        let common = cfg.common.clone();
+        thread::spawn(move || {
+            send_session_interrupt_best_effort(&common, &sid);
+        });
+    }
+}
+
+fn send_session_interrupt_best_effort(common: &CommonOpts, sid: &str) {
+    let Some(data_dir) = resolve_data_dir() else {
+        return;
+    };
+    let Ok(token) = read_gateway_token(&data_dir) else {
+        return;
+    };
+    let Ok(mut client) = RpcClient::connect(&common.host, common.port, &token, Duration::from_secs(2))
+    else {
+        return;
+    };
+    let _ = client.request(
+        "session.interrupt",
+        json!({ "session_id": sid }),
+        Duration::from_secs(3),
+    );
+    client.close();
+}
+
+fn handle_fast_request(method: &str, params: &Value) -> Result<Value, (i32, String)> {
     match method {
         "initialize" => Ok(handle_initialize(params)),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tool_definitions() })),
-        "tools/call" => handle_tools_call(params, cfg, state),
         "resources/list" => Ok(json!({ "resources": [] })),
         "prompts/list" => Ok(json!({ "prompts": [] })),
         other => Err((-32601, format!("Method not found: {other}"))),
@@ -267,7 +521,9 @@ fn tool_definitions() -> Value {
 fn handle_tools_call(
     params: &Value,
     cfg: &McpConfig,
-    state: &mut McpState,
+    state: &Arc<Mutex<McpState>>,
+    writer: &McpWriter,
+    entry: &Arc<InFlightRequest>,
 ) -> Result<Value, (i32, String)> {
     let tool_name = params
         .get("name")
@@ -278,19 +534,21 @@ fn handle_tools_call(
         return Err((-32602, "Tool arguments must be an object".to_string()));
     }
 
+    let progress_token = params
+        .get("_meta")
+        .and_then(|m| m.get("progressToken"))
+        .filter(|v| v.is_string() || v.is_number())
+        .cloned();
+
     match tool_name {
-        "pebble_run_task" => call_run_task(&args, cfg, state),
-        "pebble_status" => call_simple(cfg, &mut state.owned_backend, |client| {
-            query_status(client, &cfg.common)
-        }),
-        "pebble_list_agents" => call_simple(cfg, &mut state.owned_backend, |client| {
+        "pebble_run_task" => call_run_task(&args, cfg, state, writer, progress_token, entry),
+        "pebble_status" => call_simple(cfg, state, |client| query_status(client, &cfg.common)),
+        "pebble_list_agents" => call_simple(cfg, state, |client| {
             client
                 .request("agent.list", json!({}), Duration::from_secs(10))
                 .map_err(|e| e.to_string())
         }),
-        "pebble_list_models" => {
-            call_simple(cfg, &mut state.owned_backend, query_models_redacted)
-        }
+        "pebble_list_models" => call_simple(cfg, state, query_models_redacted),
         "pebble_list_sessions" => {
             let project_path = args
                 .get("project_path")
@@ -299,7 +557,7 @@ fn handle_tools_call(
                 .filter(|s| !s.is_empty())
                 .map(ToString::to_string);
             let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20);
-            call_simple(cfg, &mut state.owned_backend, |client| {
+            call_simple(cfg, state, |client| {
                 let mut rpc_params = json!({ "limit": limit });
                 if let Some(p) = project_path {
                     rpc_params["project_path"] = Value::String(p);
@@ -318,7 +576,7 @@ fn handle_tools_call(
                 .ok_or((-32602, "Missing required argument: session_id".to_string()))?
                 .to_string();
             let max_messages = args.get("max_messages").and_then(|v| v.as_u64());
-            call_simple(cfg, &mut state.owned_backend, |client| {
+            call_simple(cfg, state, |client| {
                 let mut res = client
                     .request("session.resume", json!({ "session_id": sid }), Duration::from_secs(15))
                     .map_err(|e| e.to_string())?;
@@ -341,7 +599,7 @@ fn handle_tools_call(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(ToString::to_string);
-            call_simple(cfg, &mut state.owned_backend, |client| {
+            call_simple(cfg, state, |client| {
                 let rpc_params = match sid {
                     Some(s) => json!({ "session_id": s }),
                     None => json!({}),
@@ -355,17 +613,24 @@ fn handle_tools_call(
     }
 }
 
+fn connect_from_state(cfg: &McpConfig, state: &Arc<Mutex<McpState>>) -> Result<RpcClient, String> {
+    let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+    connect_gateway_with_holder(&cfg.common, &mut guard.owned_backend)
+        .map(|(client, _)| client)
+        .map_err(|(_, msg)| msg)
+}
+
 fn call_simple<F>(
     cfg: &McpConfig,
-    owned_backend: &mut Option<ManagedBackend>,
+    state: &Arc<Mutex<McpState>>,
     op: F,
 ) -> Result<Value, (i32, String)>
 where
-    F: FnOnce(&mut crate::client::RpcClient) -> Result<Value, String>,
+    F: FnOnce(&mut RpcClient) -> Result<Value, String>,
 {
-    let (mut client, _) = match connect_gateway_with_holder(&cfg.common, owned_backend) {
-        Ok(ok) => ok,
-        Err((_, msg)) => return Ok(mcp_error_result(&msg, None)),
+    let mut client = match connect_from_state(cfg, state) {
+        Ok(c) => c,
+        Err(msg) => return Ok(mcp_error_result(&msg, None)),
     };
     let outcome = op(&mut client);
     client.close();
@@ -381,7 +646,10 @@ where
 fn call_run_task(
     args: &Value,
     cfg: &McpConfig,
-    state: &mut McpState,
+    state: &Arc<Mutex<McpState>>,
+    writer: &McpWriter,
+    progress_token: Option<Value>,
+    entry: &Arc<InFlightRequest>,
 ) -> Result<Value, (i32, String)> {
     let prompt = args
         .get("prompt")
@@ -445,22 +713,30 @@ fn call_run_task(
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
 
-    let (mut client, _) = match connect_gateway_with_holder(&cfg.common, &mut state.owned_backend) {
-        Ok(ok) => ok,
-        Err((_, msg)) => return Ok(mcp_error_result(&msg, None)),
+    let (mut client, fallback_session_id) = {
+        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+        let client = match connect_gateway_with_holder(&cfg.common, &mut guard.owned_backend) {
+            Ok((c, _)) => c,
+            Err((_, msg)) => return Ok(mcp_error_result(&msg, None)),
+        };
+        let fallback = if session_id.is_none() && !new_session {
+            guard.active_session_id.clone()
+        } else {
+            None
+        };
+        (client, fallback)
     };
+
+    if entry.cancel_flag.load(Ordering::SeqCst) {
+        client.close();
+        return Ok(mcp_error_result("Task cancelled", None));
+    }
 
     // When the MCP caller omits `cwd`, never inherit the host app's binary folder
     // (e.g. Antigravity's AppData install dir); resolve Pebble's active project instead.
     let project_path = match cwd_raw {
         Some(raw) => canonical_project_path(Some(raw), false),
         None => resolve_active_gateway_project(&mut client),
-    };
-
-    let fallback_session_id = if session_id.is_none() && !new_session {
-        state.active_session_id.clone()
-    } else {
-        None
     };
 
     let req = TaskRequest {
@@ -475,13 +751,17 @@ fn call_run_task(
         allow_interactive_tty: false,
     };
 
-    let mut sink = NullTaskSink;
-    let outcome = execute_prompt(&mut client, &req, None, &mut sink);
+    let mut sink = McpTaskSink::new(writer.clone(), progress_token, Arc::clone(entry));
+    let outcome = execute_prompt(&mut client, &req, Some(&entry.cancel_flag), &mut sink);
     client.close();
 
     match outcome {
         Ok(mut res) => {
-            state.active_session_id = Some(res.session_id.clone());
+            if !res.session_id.is_empty() {
+                if let Ok(mut guard) = state.lock() {
+                    guard.active_session_id = Some(res.session_id.clone());
+                }
+            }
             if !include_reasoning {
                 res.reasoning = None;
             }
@@ -523,7 +803,7 @@ fn call_run_task(
     }
 }
 
-fn resolve_active_gateway_project(client: &mut crate::client::RpcClient) -> Option<String> {
+fn resolve_active_gateway_project(client: &mut RpcClient) -> Option<String> {
     let res = client
         .request("project.list", json!({}), Duration::from_secs(5))
         .ok()?;

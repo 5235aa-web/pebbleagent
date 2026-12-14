@@ -14,13 +14,6 @@
       "requires": ["node"],
       "description": "GitHub repo/issue/PR operations"
     },
-    "chrome-devtools": {
-      "type": "npx",
-      "package": "chrome-devtools-mcp@1.11.0",
-      "args": ["-y", "chrome-devtools-mcp@1.11.0", "--headless"],
-      "requires": ["node", "chrome"],
-      "description": "Chrome browser automation"
-    },
     "codebase-memory": {
       "type": "download",
       "version": "v0.12.1",

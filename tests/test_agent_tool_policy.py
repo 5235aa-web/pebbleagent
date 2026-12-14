@@ -42,7 +42,7 @@ def main() -> int:
     }
     expected_mcp = {
         "mcp__github__get_file_contents",
-        "mcp__chrome_devtools__list_pages",
+        "mcp__codebase_memory__search_graph",
     }
     expected_allowed = expected_internal | expected_mcp
 

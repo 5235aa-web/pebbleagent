@@ -1,8 +1,9 @@
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{
     webview::PageLoadEvent, AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Webview,
     WebviewBuilder, WebviewUrl,
@@ -10,6 +11,8 @@ use tauri::{
 use tokio::sync::{oneshot, Notify};
 
 const DEFAULT_HOME_URL: &str = "https://www.google.com/?hl=en";
+const MAX_TAB_LOGS: usize = 150;
+const MAX_PENDING_NET_REQS: usize = 400;
 
 struct TabLoadSync {
     load_gen: AtomicU64,
@@ -74,11 +77,62 @@ pub struct BrowserScreenshotResult {
     pub height: u32,
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserLogEntry {
+    pub seq: u64,
+    pub timestamp_ms: u64,
+    pub kind: String,
+    pub level: String,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resource_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub column: Option<u64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserLogsResult {
+    pub tab_id: String,
+    pub url: String,
+    pub total_buffered: usize,
+    pub returned_count: usize,
+    pub error_count: usize,
+    pub warning_count: usize,
+    pub network_error_count: usize,
+    pub entries: Vec<BrowserLogEntry>,
+}
+
+struct PendingNetReq {
+    method: String,
+    url: String,
+    resource_type: String,
+}
+
+#[derive(Default)]
+struct TabTelemetry {
+    next_seq: u64,
+    last_read_seq: u64,
+    entries: VecDeque<BrowserLogEntry>,
+    pending_reqs: HashMap<String, PendingNetReq>,
+    pending_order: VecDeque<String>,
+}
+
 pub struct BrowserManager {
     next_tab_seq: AtomicU64,
     tabs: Mutex<Vec<BrowserTabInfo>>,
     active_tab_id: Mutex<Option<String>>,
     load_syncs: Mutex<HashMap<String, Arc<TabLoadSync>>>,
+    telemetry: Mutex<HashMap<String, TabTelemetry>>,
     panel_visible: AtomicBool,
     panel_bounds: Mutex<(f64, f64, f64, f64)>,
 }
@@ -90,6 +144,7 @@ impl Default for BrowserManager {
             tabs: Mutex::new(Vec::new()),
             active_tab_id: Mutex::new(None),
             load_syncs: Mutex::new(HashMap::new()),
+            telemetry: Mutex::new(HashMap::new()),
             panel_visible: AtomicBool::new(false),
             panel_bounds: Mutex::new((0.0, 0.0, 1280.0, 800.0)),
         }
@@ -402,6 +457,7 @@ fn create_tab(app: &AppHandle, initial_url: Option<&str>, activate: bool) -> Res
 
     let _ = apply_visibility_and_bounds(app);
     emit_browser_state(app);
+    attach_tab_telemetry(app, &tab_id, &child);
     Ok((tab_id, child))
 }
 
@@ -549,6 +605,9 @@ pub async fn browser_close_tab(app: AppHandle, tab_id: String) -> Result<Browser
     if let Ok(mut map) = mgr.load_syncs.lock() {
         map.remove(&tab_id);
     }
+    if let Ok(mut tel) = mgr.telemetry.lock() {
+        tel.remove(&tab_id);
+    }
     if let Some(wv) = app.get_webview(&target_label) {
         let _ = wv.close();
     }
@@ -575,6 +634,7 @@ pub async fn browser_navigate(
 ) -> Result<BrowserInfo, String> {
     let parsed = normalize_url(&url)?;
     let (tid, wv) = resolve_target_tab(&app, tab_id.as_deref(), None)?;
+    mark_tab_logs_baseline(&app, &tid);
     let mgr = app.state::<BrowserManager>();
     let sync = get_tab_sync(&mgr, &tid);
     let before_gen = sync.load_gen.load(Ordering::SeqCst);
@@ -918,6 +978,7 @@ async fn call_cdp_in_webview(
 #[tauri::command]
 pub async fn browser_back(app: AppHandle, tab_id: Option<String>) -> Result<BrowserInfo, String> {
     let (tid, wv) = resolve_target_tab(&app, tab_id.as_deref(), None)?;
+    mark_tab_logs_baseline(&app, &tid);
     #[cfg(windows)]
     {
         let _ = wv.with_webview(|platform| unsafe {
@@ -934,6 +995,7 @@ pub async fn browser_back(app: AppHandle, tab_id: Option<String>) -> Result<Brow
 #[tauri::command]
 pub async fn browser_forward(app: AppHandle, tab_id: Option<String>) -> Result<BrowserInfo, String> {
     let (tid, wv) = resolve_target_tab(&app, tab_id.as_deref(), None)?;
+    mark_tab_logs_baseline(&app, &tid);
     #[cfg(windows)]
     {
         let _ = wv.with_webview(|platform| unsafe {
@@ -950,6 +1012,7 @@ pub async fn browser_forward(app: AppHandle, tab_id: Option<String>) -> Result<B
 #[tauri::command]
 pub async fn browser_reload(app: AppHandle, tab_id: Option<String>) -> Result<BrowserInfo, String> {
     let (tid, wv) = resolve_target_tab(&app, tab_id.as_deref(), None)?;
+    mark_tab_logs_baseline(&app, &tid);
     #[cfg(windows)]
     {
         let _ = wv.with_webview(|platform| unsafe {
@@ -969,3 +1032,573 @@ pub async fn browser_get_info(app: AppHandle, tab_id: Option<String>) -> Result<
     update_tab_from_webview(&app, &tid, &wv, None);
     Ok(to_browser_info(&tid, snapshot_state(&app)))
 }
+
+#[tauri::command]
+pub async fn browser_get_logs(
+    app: AppHandle,
+    tab_id: Option<String>,
+    only_new: Option<bool>,
+    include_warnings: Option<bool>,
+    clear: Option<bool>,
+    limit: Option<usize>,
+) -> Result<BrowserLogsResult, String> {
+    let (tid, _wv) = resolve_target_tab(&app, tab_id.as_deref(), None)?;
+    let mgr = app.state::<BrowserManager>();
+    let state = snapshot_state(&app);
+    let info = to_browser_info(&tid, state);
+
+    let only_new = only_new.unwrap_or(false);
+    let include_warnings = include_warnings.unwrap_or(true);
+    let clear = clear.unwrap_or(false);
+    let max_items = limit.unwrap_or(60).clamp(1, MAX_TAB_LOGS);
+
+    let mut guard = mgr.telemetry.lock().map_err(|e| e.to_string())?;
+    let tel = guard.entry(tid.clone()).or_default();
+    let total_buffered = tel.entries.len();
+
+    let mut filtered: Vec<BrowserLogEntry> = tel
+        .entries
+        .iter()
+        .filter(|e| !only_new || e.seq > tel.last_read_seq)
+        .filter(|e| include_warnings || e.level != "warning")
+        .cloned()
+        .collect();
+
+    if filtered.len() > max_items {
+        let drop_n = filtered.len() - max_items;
+        filtered.drain(..drop_n);
+    }
+
+    if only_new {
+        // Advance baseline across all seen events (including filtered warnings) so
+        // subsequent passive snapshots only report newly generated errors.
+        if let Some(last) = tel.entries.back() {
+            if last.seq > tel.last_read_seq {
+                tel.last_read_seq = last.seq;
+            }
+        }
+    }
+
+    if clear {
+        tel.entries.clear();
+        tel.last_read_seq = tel.next_seq;
+    }
+
+    let mut error_count = 0usize;
+    let mut warning_count = 0usize;
+    let mut network_error_count = 0usize;
+    for entry in &filtered {
+        if entry.kind == "network" {
+            network_error_count += 1;
+            error_count += 1;
+        } else if entry.level == "warning" {
+            warning_count += 1;
+        } else {
+            error_count += 1;
+        }
+    }
+
+    Ok(BrowserLogsResult {
+        tab_id: tid,
+        url: info.url,
+        total_buffered,
+        returned_count: filtered.len(),
+        error_count,
+        warning_count,
+        network_error_count,
+        entries: filtered,
+    })
+}
+
+fn now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn truncate_telemetry_str(raw: &str, max_chars: usize) -> String {
+    let trimmed = raw.trim();
+    if trimmed.chars().count() <= max_chars {
+        return trimmed.to_string();
+    }
+    let prefix: String = trimmed.chars().take(max_chars).collect();
+    format!("{}...", prefix)
+}
+
+fn sanitize_telemetry_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.starts_with("data:") {
+        let head: String = trimmed.chars().take(80).collect();
+        return Some(format!("{head}..."));
+    }
+    Some(truncate_telemetry_str(trimmed, 300))
+}
+
+fn mark_tab_logs_baseline(app: &AppHandle, tab_id: &str) {
+    if let Some(mgr) = app.try_state::<BrowserManager>() {
+        if let Ok(mut guard) = mgr.telemetry.lock() {
+            let tel = guard.entry(tab_id.to_string()).or_default();
+            if let Some(last) = tel.entries.back() {
+                if last.seq > tel.last_read_seq {
+                    tel.last_read_seq = last.seq;
+                }
+            } else {
+                tel.last_read_seq = tel.next_seq;
+            }
+        }
+    }
+}
+
+fn push_tab_log(app: &AppHandle, tab_id: &str, mut entry: BrowserLogEntry) {
+    let Some(mgr) = app.try_state::<BrowserManager>() else {
+        return;
+    };
+    let Ok(mut guard) = mgr.telemetry.lock() else {
+        return;
+    };
+    let tel = guard.entry(tab_id.to_string()).or_default();
+
+    // Suppress duplicate network/JS entries emitted by both Log.entryAdded and Network/Runtime domains.
+    if entry.kind == "log_dedup_network" {
+        let dup = tel.entries.iter().rev().take(8).any(|prev| {
+            prev.kind == "network"
+                && prev.url == entry.url
+                && entry.timestamp_ms.saturating_sub(prev.timestamp_ms) <= 1500
+        });
+        if dup {
+            return;
+        }
+        entry.kind = "network".to_string();
+    } else if entry.kind == "log_dedup_js" {
+        let dup = tel.entries.iter().rev().take(8).any(|prev| {
+            prev.kind == "exception"
+                && prev.url == entry.url
+                && entry.timestamp_ms.saturating_sub(prev.timestamp_ms) <= 1500
+        });
+        if dup {
+            return;
+        }
+        entry.kind = "exception".to_string();
+    }
+
+    tel.next_seq += 1;
+    entry.seq = tel.next_seq;
+    tel.entries.push_back(entry);
+    while tel.entries.len() > MAX_TAB_LOGS {
+        tel.entries.pop_front();
+    }
+}
+
+fn format_cdp_remote_arg(arg: &serde_json::Value) -> String {
+    if let Some(v) = arg.get("value") {
+        if let Some(s) = v.as_str() {
+            return s.to_string();
+        }
+        if !v.is_null() {
+            return v.to_string();
+        }
+        return "null".to_string();
+    }
+    if let Some(desc) = arg.get("description").and_then(|v| v.as_str()) {
+        return desc.to_string();
+    }
+    if let Some(unser) = arg.get("unserializableValue").and_then(|v| v.as_str()) {
+        return unser.to_string();
+    }
+    arg.get("type")
+        .and_then(|v| v.as_str())
+        .unwrap_or("unknown")
+        .to_string()
+}
+
+fn handle_cdp_event(app: &AppHandle, tab_id: &str, event_name: &str, json_str: &str) {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) else {
+        return;
+    };
+    let ts = now_epoch_ms();
+
+    match event_name {
+        "Runtime.consoleAPICalled" => {
+            let call_type = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
+            let level = match call_type {
+                "error" | "assert" => "error",
+                "warning" => "warning",
+                _ => return,
+            };
+            let args_text = val
+                .get("args")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .map(format_cdp_remote_arg)
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .unwrap_or_default();
+            let message = if call_type == "assert" && args_text.is_empty() {
+                "console.assert failed".to_string()
+            } else {
+                truncate_telemetry_str(&args_text, 600)
+            };
+            if message.is_empty() {
+                return;
+            }
+            let frame = val
+                .get("stackTrace")
+                .and_then(|s| s.get("callFrames"))
+                .and_then(|f| f.as_array())
+                .and_then(|arr| arr.first());
+            let url = frame
+                .and_then(|f| f.get("url"))
+                .and_then(|v| v.as_str())
+                .and_then(sanitize_telemetry_url);
+            let line = frame
+                .and_then(|f| f.get("lineNumber"))
+                .and_then(|v| v.as_u64())
+                .map(|n| n + 1);
+            let column = frame
+                .and_then(|f| f.get("columnNumber"))
+                .and_then(|v| v.as_u64())
+                .map(|n| n + 1);
+
+            push_tab_log(
+                app,
+                tab_id,
+                BrowserLogEntry {
+                    seq: 0,
+                    timestamp_ms: ts,
+                    kind: "console".to_string(),
+                    level: level.to_string(),
+                    message,
+                    url,
+                    status: None,
+                    method: None,
+                    resource_type: None,
+                    line,
+                    column,
+                },
+            );
+        }
+        "Runtime.exceptionThrown" => {
+            let Some(details) = val.get("exceptionDetails") else {
+                return;
+            };
+            let text = details.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            let exc_desc = details
+                .get("exception")
+                .and_then(|e| e.get("description").or_else(|| e.get("value")))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let combined = if !exc_desc.is_empty() && !text.is_empty() && !exc_desc.contains(text) {
+                format!("{text}: {exc_desc}")
+            } else if !exc_desc.is_empty() {
+                exc_desc.to_string()
+            } else {
+                text.to_string()
+            };
+            let message = truncate_telemetry_str(&combined, 700);
+            if message.is_empty() {
+                return;
+            }
+            let url = details
+                .get("url")
+                .and_then(|v| v.as_str())
+                .and_then(sanitize_telemetry_url);
+            let line = details
+                .get("lineNumber")
+                .and_then(|v| v.as_u64())
+                .map(|n| n + 1);
+            let column = details
+                .get("columnNumber")
+                .and_then(|v| v.as_u64())
+                .map(|n| n + 1);
+
+            push_tab_log(
+                app,
+                tab_id,
+                BrowserLogEntry {
+                    seq: 0,
+                    timestamp_ms: ts,
+                    kind: "exception".to_string(),
+                    level: "error".to_string(),
+                    message,
+                    url,
+                    status: None,
+                    method: None,
+                    resource_type: None,
+                    line,
+                    column,
+                },
+            );
+        }
+        "Log.entryAdded" => {
+            let Some(entry) = val.get("entry") else {
+                return;
+            };
+            let level = entry.get("level").and_then(|v| v.as_str()).unwrap_or("");
+            if level != "error" && level != "warning" {
+                return;
+            }
+            let source = entry.get("source").and_then(|v| v.as_str()).unwrap_or("");
+            if source == "console-api" {
+                return;
+            }
+            let text = entry.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            let message = truncate_telemetry_str(text, 600);
+            if message.is_empty() {
+                return;
+            }
+            let url = entry
+                .get("url")
+                .and_then(|v| v.as_str())
+                .and_then(sanitize_telemetry_url);
+            let line = entry
+                .get("lineNumber")
+                .and_then(|v| v.as_u64())
+                .map(|n| n + 1);
+            let kind = match source {
+                "network" => "log_dedup_network",
+                "javascript" => "log_dedup_js",
+                _ => "console",
+            };
+
+            push_tab_log(
+                app,
+                tab_id,
+                BrowserLogEntry {
+                    seq: 0,
+                    timestamp_ms: ts,
+                    kind: kind.to_string(),
+                    level: level.to_string(),
+                    message,
+                    url,
+                    status: None,
+                    method: None,
+                    resource_type: None,
+                    line,
+                    column: None,
+                },
+            );
+        }
+        "Network.requestWillBeSent" => {
+            let Some(req_id) = val.get("requestId").and_then(|v| v.as_str()) else {
+                return;
+            };
+            let method = val
+                .get("request")
+                .and_then(|r| r.get("method"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("GET")
+                .to_string();
+            let req_url = val
+                .get("request")
+                .and_then(|r| r.get("url"))
+                .and_then(|v| v.as_str())
+                .and_then(sanitize_telemetry_url)
+                .unwrap_or_default();
+            let res_type = val
+                .get("type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+
+            if let Some(mgr) = app.try_state::<BrowserManager>() {
+                if let Ok(mut guard) = mgr.telemetry.lock() {
+                    let tel = guard.entry(tab_id.to_string()).or_default();
+                    let key = req_id.to_string();
+                    if !tel.pending_reqs.contains_key(&key) {
+                        tel.pending_order.push_back(key.clone());
+                    }
+                    tel.pending_reqs.insert(
+                        key,
+                        PendingNetReq {
+                            method,
+                            url: req_url,
+                            resource_type: res_type,
+                        },
+                    );
+                    while tel.pending_order.len() > MAX_PENDING_NET_REQS {
+                        if let Some(old) = tel.pending_order.pop_front() {
+                            tel.pending_reqs.remove(&old);
+                        }
+                    }
+                }
+            }
+        }
+        "Network.responseReceived" => {
+            let req_id = val.get("requestId").and_then(|v| v.as_str()).unwrap_or("");
+            let req_meta = if !req_id.is_empty() {
+                app.try_state::<BrowserManager>().and_then(|mgr| {
+                    mgr.telemetry
+                        .lock()
+                        .ok()
+                        .and_then(|mut g| g.get_mut(tab_id).and_then(|t| t.pending_reqs.remove(req_id)))
+                })
+            } else {
+                None
+            };
+
+            let Some(resp) = val.get("response") else {
+                return;
+            };
+            let status = resp.get("status").and_then(|v| v.as_u64()).unwrap_or(0);
+            if status < 400 || status > 599 {
+                return;
+            }
+            let status_text = resp.get("statusText").and_then(|v| v.as_str()).unwrap_or("");
+            let url = resp
+                .get("url")
+                .and_then(|v| v.as_str())
+                .and_then(sanitize_telemetry_url)
+                .or_else(|| req_meta.as_ref().map(|m| m.url.clone()).filter(|s| !s.is_empty()));
+            let method = req_meta.as_ref().map(|m| m.method.clone());
+            let res_type = val
+                .get("type")
+                .and_then(|v| v.as_str())
+                .map(ToString::to_string)
+                .or_else(|| req_meta.as_ref().map(|m| m.resource_type.clone()))
+                .filter(|s| !s.is_empty());
+
+            let summary = if status_text.is_empty() {
+                format!("HTTP {status}")
+            } else {
+                format!("HTTP {status} {status_text}")
+            };
+
+            push_tab_log(
+                app,
+                tab_id,
+                BrowserLogEntry {
+                    seq: 0,
+                    timestamp_ms: ts,
+                    kind: "network".to_string(),
+                    level: "http_error".to_string(),
+                    message: summary,
+                    url,
+                    status: Some(status as u16),
+                    method,
+                    resource_type: res_type,
+                    line: None,
+                    column: None,
+                },
+            );
+        }
+        "Network.loadingFailed" => {
+            let req_id = val.get("requestId").and_then(|v| v.as_str()).unwrap_or("");
+            let req_meta = if !req_id.is_empty() {
+                app.try_state::<BrowserManager>().and_then(|mgr| {
+                    mgr.telemetry
+                        .lock()
+                        .ok()
+                        .and_then(|mut g| g.get_mut(tab_id).and_then(|t| t.pending_reqs.remove(req_id)))
+                })
+            } else {
+                None
+            };
+
+            if val.get("canceled").and_then(|v| v.as_bool()) == Some(true) {
+                return;
+            }
+            let err_text = val
+                .get("errorText")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Request failed");
+            let url = req_meta
+                .as_ref()
+                .map(|m| m.url.clone())
+                .filter(|s| !s.is_empty());
+            let method = req_meta.as_ref().map(|m| m.method.clone());
+            let res_type = val
+                .get("type")
+                .and_then(|v| v.as_str())
+                .map(ToString::to_string)
+                .or_else(|| req_meta.as_ref().map(|m| m.resource_type.clone()))
+                .filter(|s| !s.is_empty());
+
+            push_tab_log(
+                app,
+                tab_id,
+                BrowserLogEntry {
+                    seq: 0,
+                    timestamp_ms: ts,
+                    kind: "network".to_string(),
+                    level: "failed".to_string(),
+                    message: truncate_telemetry_str(err_text, 300),
+                    url,
+                    status: None,
+                    method,
+                    resource_type: res_type,
+                    line: None,
+                    column: None,
+                },
+            );
+        }
+        _ => {}
+    }
+}
+
+#[cfg(windows)]
+fn attach_tab_telemetry(app: &AppHandle, tab_id: &str, wv: &Webview) {
+    let app_handle = app.clone();
+    let tid = tab_id.to_string();
+    let _ = wv.with_webview(move |platform| unsafe {
+        let Ok(core) = platform.controller().CoreWebView2() else {
+            return;
+        };
+
+        let events = [
+            "Runtime.consoleAPICalled",
+            "Runtime.exceptionThrown",
+            "Log.entryAdded",
+            "Network.requestWillBeSent",
+            "Network.responseReceived",
+            "Network.loadingFailed",
+        ];
+
+        for ev_name in events {
+            let wide: Vec<u16> = ev_name.encode_utf16().chain(std::iter::once(0)).collect();
+            if let Ok(receiver) = core.GetDevToolsProtocolEventReceiver(windows_core::PCWSTR(wide.as_ptr())) {
+                let app_cb = app_handle.clone();
+                let tid_cb = tid.clone();
+                let ev_owned = ev_name.to_string();
+                let handler = webview2_com::DevToolsProtocolEventReceivedEventHandler::create(
+                    Box::new(move |_sender, args| {
+                        if let Some(a) = args {
+                            let mut pw = windows_core::PWSTR::null();
+                            if a.ParameterObjectAsJson(&mut pw).is_ok() && !pw.is_null() {
+                                let json_str = webview2_com::take_pwstr(pw);
+                                handle_cdp_event(&app_cb, &tid_cb, &ev_owned, &json_str);
+                            }
+                        }
+                        Ok(())
+                    }),
+                );
+                let mut token: i64 = 0;
+                let _ = receiver.add_DevToolsProtocolEventReceived(&handler, &mut token);
+            }
+        }
+
+        let empty_params: Vec<u16> = "{}".encode_utf16().chain(std::iter::once(0)).collect();
+        for domain_enable in ["Runtime.enable", "Log.enable", "Network.enable"] {
+            let m_wide: Vec<u16> = domain_enable
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+            let noop = webview2_com::CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
+                |_, _| Ok(()),
+            ));
+            let _ = core.CallDevToolsProtocolMethod(
+                windows_core::PCWSTR(m_wide.as_ptr()),
+                windows_core::PCWSTR(empty_params.as_ptr()),
+                &noop,
+            );
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn attach_tab_telemetry(_app: &AppHandle, _tab_id: &str, _wv: &Webview) {}

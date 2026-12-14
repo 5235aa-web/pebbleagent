@@ -10,10 +10,6 @@
     "codebase-memory": {
       "command": "REPLACE_WITH_PATH_TO_codebase-memory-mcp.exe",
       "args": []
-    },
-    "chrome-devtools": {
-      "command": "npx",
-      "args": ["-y", "chrome-devtools-mcp@1.11.0", "--headless"]
     }
   }
 }

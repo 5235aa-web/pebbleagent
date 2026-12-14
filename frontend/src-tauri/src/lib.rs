@@ -250,7 +250,8 @@ pub fn run() {
       browser::browser_back,
       browser::browser_forward,
       browser::browser_reload,
-      browser::browser_get_info
+      browser::browser_get_info,
+      browser::browser_get_logs
     ])
     .setup(|app| {
       if cfg!(debug_assertions) {

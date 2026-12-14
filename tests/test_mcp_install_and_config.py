@@ -43,15 +43,15 @@ def check(label, cond, detail=""):
 
 def main() -> int:
     try:
-        # 1. Bundled .mcp.json & mcp_install.json contain only the 3 expected servers
+        # 1. Bundled .mcp.json & mcp_install.json contain only the 2 expected servers
         with open(os.path.join(ROOT, ".mcp.json"), "r", encoding="utf-8") as f:
             bundled_mcp = json.load(f)
         with open(os.path.join(ROOT, "mcp_install.json"), "r", encoding="utf-8") as f:
             install_cfg = json.load(f)
 
-        expected = {"github", "codebase-memory", "chrome-devtools"}
-        check("bundled .mcp.json has exact 3 servers", set((bundled_mcp.get("mcpServers") or {}).keys()) == expected)
-        check("mcp_install.json has exact 3 servers", set((install_cfg.get("servers") or {}).keys()) == expected)
+        expected = {"github", "codebase-memory"}
+        check("bundled .mcp.json has exact 2 servers", set((bundled_mcp.get("mcpServers") or {}).keys()) == expected)
+        check("mcp_install.json has exact 2 servers", set((install_cfg.get("servers") or {}).keys()) == expected)
         check("mcp_install.json removes uv prereq", "uv" not in (install_cfg.get("prerequisites") or {}))
 
         cbm = (install_cfg.get("servers") or {}).get("codebase-memory") or {}
@@ -74,7 +74,7 @@ def main() -> int:
         # 3. mcp.list initial metadata
         r = sv.handle_request("mcp.list", {}, "1")
         servers = {s["name"]: s for s in ((r or {}).get("result") or {}).get("servers", [])}
-        check("mcp.list sees 3 servers", set(servers.keys()) == expected, f"got {list(servers.keys())}")
+        check("mcp.list sees 2 servers", set(servers.keys()) == expected, f"got {list(servers.keys())}")
         check("github token initially unconfigured", servers["github"].get("token_configured") is False)
         check("codebase-memory install_type is download", servers["codebase-memory"].get("install_type") == "download")
         check("codebase-memory initially not ready", servers["codebase-memory"].get("ready") is False)

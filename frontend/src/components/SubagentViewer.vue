@@ -33,9 +33,7 @@
       <header class="sv-head">
         <div class="sv-head-l">
           <span class="sv-dot"></span>
-          <span class="sv-title">subagent</span>
           <span v-if="currentRun" class="sv-pill">{{ currentRun.agent }}</span>
-          <span v-if="currentRun?.model" class="sv-model" :data-ftip="currentRun.model">{{ currentRun.model }}</span>
           <span v-if="currentMeta" class="sv-meta">{{ currentMeta }}</span>
         </div>
 
@@ -445,16 +443,6 @@ onBeforeUnmount(() => {
   background: var(--err);
 }
 
-.sv-title {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: .06em;
-  text-transform: uppercase;
-  color: var(--muted);
-  flex: none;
-}
-
 .sv-pill {
   flex: none;
   padding: 1px 6px;
@@ -464,16 +452,6 @@ onBeforeUnmount(() => {
   font-family: var(--font-mono);
   font-size: 9.5px;
   color: var(--ink);
-}
-
-.sv-model {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--faint);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 110px;
 }
 
 .sv-meta {

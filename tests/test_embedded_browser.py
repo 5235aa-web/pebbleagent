@@ -108,6 +108,8 @@ def main() -> int:
             "active_tab": "tab-1",
             "tabs": [{"tabId": "tab-1", "label": "embedded-browser-tab-1", "url": "https://www.google.com/?hl=en", "title": "Google", "loading": False, "canGoBack": False, "canGoForward": False}],
             "google_captcha": True,
+            "logs": [],
+            "last_read_seq": 0,
         }
 
         def tab_snapshot_payload():
@@ -231,6 +233,40 @@ def main() -> int:
                     browser_bridge.submit_result(rid, True, {"ok": True})
             elif action == "back":
                 browser_bridge.submit_result(rid, True, tab_snapshot_payload())
+            elif action == "get_logs":
+                only_new = bool(params.get("only_new", False))
+                include_warnings = bool(params.get("include_warnings", True))
+                clear = bool(params.get("clear", False))
+                limit = int(params.get("limit", 60))
+                all_logs = list(state["logs"])
+                filtered = [
+                    item for item in all_logs
+                    if (not only_new or item["seq"] > state["last_read_seq"])
+                    and (include_warnings or item["level"] != "warning")
+                ][-limit:]
+                if only_new and all_logs:
+                    state["last_read_seq"] = max(state["last_read_seq"], all_logs[-1]["seq"])
+                if clear:
+                    state["logs"] = []
+                    state["last_read_seq"] = all_logs[-1]["seq"] if all_logs else state["last_read_seq"]
+                err_cnt = sum(1 for item in filtered if item["kind"] == "network" or item["level"] != "warning")
+                warn_cnt = sum(1 for item in filtered if item["kind"] != "network" and item["level"] == "warning")
+                net_cnt = sum(1 for item in filtered if item["kind"] == "network")
+                cur = next((t for t in state["tabs"] if t["tabId"] == (params.get("tab_id") or state["active_tab"])), state["tabs"][0])
+                browser_bridge.submit_result(
+                    rid,
+                    True,
+                    {
+                        "tabId": cur["tabId"],
+                        "url": cur["url"],
+                        "totalBuffered": len(all_logs),
+                        "returnedCount": len(filtered),
+                        "errorCount": err_cnt,
+                        "warningCount": warn_cnt,
+                        "networkErrorCount": net_cnt,
+                        "entries": filtered,
+                    },
+                )
 
         browser_bridge.set_test_sender(fake_sender)
         try:
@@ -357,6 +393,88 @@ def main() -> int:
 
             bad_nav = await ex._tool_browser(action="navigate", params={"url": "ftp://example.com"})
             check("browser navigate rejects non-http scheme", bad_nav.startswith("Error:"), bad_nav)
+
+            # 6. Runtime error telemetry: passive snapshot surfacing & explicit logs action
+            from agent_core.tool_impl.browser import READONLY_BROWSER_ACTIONS
+            check("logs action is registered as read-only", "logs" in READONLY_BROWSER_ACTIONS)
+
+            state["logs"].extend([
+                {
+                    "seq": 1,
+                    "timestampMs": 1000,
+                    "kind": "console",
+                    "level": "error",
+                    "message": "Uncaught console error",
+                    "url": "http://localhost:5173/src/App.tsx",
+                    "line": 12,
+                    "column": 5,
+                },
+                {
+                    "seq": 2,
+                    "timestampMs": 1005,
+                    "kind": "console",
+                    "level": "warning",
+                    "message": "Minor deprecation warning",
+                    "url": "http://localhost:5173/src/App.tsx",
+                    "line": 18,
+                    "column": 2,
+                },
+                {
+                    "seq": 3,
+                    "timestampMs": 1010,
+                    "kind": "exception",
+                    "level": "error",
+                    "message": "ReferenceError: missingFn is not defined",
+                    "url": "http://localhost:5173/src/main.ts",
+                    "line": 42,
+                    "column": 9,
+                },
+                {
+                    "seq": 4,
+                    "timestampMs": 1020,
+                    "kind": "network",
+                    "level": "http_error",
+                    "message": "HTTP 500 Internal Server Error",
+                    "url": "http://localhost:5173/api/save",
+                    "status": 500,
+                    "method": "POST",
+                    "resourceType": "Fetch",
+                },
+            ])
+            snap_with_errs = await ex._tool_browser(action="snapshot")
+            check(
+                "snapshot surfaces new console, exception, and network errors without warning noise",
+                "### Runtime Errors (3 new):" in snap_with_errs
+                and "[console:error] Uncaught console error" in snap_with_errs
+                and "[exception] ReferenceError: missingFn is not defined" in snap_with_errs
+                and "[network] HTTP 500 Internal Server Error — POST http://localhost:5173/api/save (Fetch)" in snap_with_errs
+                and "Minor deprecation warning" not in snap_with_errs,
+                snap_with_errs,
+            )
+
+            snap_repeat = await ex._tool_browser(action="snapshot")
+            check(
+                "subsequent snapshot does not repeat already-consumed errors",
+                "### Runtime Errors" not in snap_repeat,
+                snap_repeat,
+            )
+
+            logs_all = await ex._tool_browser(action="logs")
+            check(
+                "explicit browser logs returns all buffered errors and warnings",
+                "Returned: 4 (errors: 3, network_errors: 1, warnings: 1; buffered: 4)" in logs_all
+                and "Minor deprecation warning" in logs_all
+                and "Uncaught console error" in logs_all,
+                logs_all,
+            )
+
+            logs_cleared = await ex._tool_browser(action="logs", params={"clear": True})
+            logs_after_clear = await ex._tool_browser(action="logs")
+            check(
+                "browser logs clear=true empties tab telemetry buffer",
+                "Returned: 4" in logs_cleared and "No matching console errors" in logs_after_clear,
+                (logs_cleared, logs_after_clear),
+            )
         finally:
             browser_bridge.set_test_sender(None)
 
