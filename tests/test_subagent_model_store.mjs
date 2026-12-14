@@ -31,8 +31,7 @@ check('initial llm.subagentModels defaults to inherit', () => {
   assert.equal(llm.subagentModels.explore.mode, 'inherit')
   assert.equal(llm.subagentModels.explore.model, '')
   assert.equal(llm.subagentModels.explore.ready, true)
-  assert.equal(llm.subagentModels.code_review.mode, 'inherit')
-  assert.equal(llm.subagentModels.code_review.model, '')
+  assert.equal('code_review' in llm.subagentModels, false)
 })
 
 check('applySubagentModelsFromWire hydrates custom bindings and unready flags', () => {
@@ -58,23 +57,30 @@ check('applySubagentModelsFromWire hydrates custom bindings and unready flags', 
   assert.equal(llm.subagentModels.explore.providerId, 'prov-fast')
   assert.equal(llm.subagentModels.explore.providerName, 'FastVendor')
   assert.equal(llm.subagentModels.explore.ready, true)
+  assert.equal('code_review' in llm.subagentModels, false)
 
-  assert.equal(llm.subagentModels.code_review.mode, 'custom')
-  assert.equal(llm.subagentModels.code_review.model, 'stale-model')
-  assert.equal(llm.subagentModels.code_review.ready, false)
+  applySubagentModelsFromWire({
+    explore: {
+      mode: 'custom',
+      model: 'stale-model',
+      providerId: 'prov-dead',
+      providerName: 'OldVendor',
+      ready: false
+    }
+  })
+  assert.equal(llm.subagentModels.explore.mode, 'custom')
+  assert.equal(llm.subagentModels.explore.model, 'stale-model')
+  assert.equal(llm.subagentModels.explore.ready, false)
 })
 
 check('applySubagentModelsFromWire normalizes empty/invalid custom entry back to inherit', () => {
   applySubagentModelsFromWire({
-    explore: { mode: 'custom', model: '   ', providerId: 'p1', ready: false },
-    code_review: { mode: 'inherit', model: 'leftover', providerId: 'p2' }
+    explore: { mode: 'custom', model: '   ', providerId: 'p1', ready: false }
   })
 
   assert.equal(llm.subagentModels.explore.mode, 'inherit')
   assert.equal(llm.subagentModels.explore.model, '')
   assert.equal(llm.subagentModels.explore.providerId, '')
-  assert.equal(llm.subagentModels.code_review.mode, 'inherit')
-  assert.equal(llm.subagentModels.code_review.model, '')
 })
 
 console.log(`\nRESULT: PASS=${passed} FAIL=${failures.length}`)

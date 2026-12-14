@@ -369,9 +369,9 @@ export interface LlmAgent {
   current: boolean
 }
 
-export type SubagentName = 'explore' | 'code_review'
+export type SubagentName = 'explore'
 
-export const SUBAGENT_NAMES: ReadonlyArray<SubagentName> = ['explore', 'code_review']
+export const SUBAGENT_NAMES: ReadonlyArray<SubagentName> = ['explore']
 
 export interface SubagentModelBinding {
   mode: 'inherit' | 'custom'
@@ -383,8 +383,7 @@ export interface SubagentModelBinding {
 
 export function defaultSubagentModels(): Record<SubagentName, SubagentModelBinding> {
   return {
-    explore: { mode: 'inherit', model: '', providerId: '', providerName: '', ready: true },
-    code_review: { mode: 'inherit', model: '', providerId: '', providerName: '', ready: true }
+    explore: { mode: 'inherit', model: '', providerId: '', providerName: '', ready: true }
   }
 }
 

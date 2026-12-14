@@ -265,16 +265,6 @@
                     <div class="subm-hdr">
                       <div class="subm-hdr-top">
                         <span class="subm-title">Subagent LLM</span>
-                        <div class="subm-tabs" role="tablist" aria-label="Target subagent">
-                          <button
-                            v-for="tab in SUBAGENT_TABS"
-                            :key="tab.id"
-                            class="subm-tab"
-                            :class="{ active: subTarget === tab.id }"
-                            type="button"
-                            @click="subTarget = tab.id"
-                          >{{ tab.label }}</button>
-                        </div>
                       </div>
                     </div>
 
@@ -312,7 +302,6 @@
                             class="mm-opt"
                             :class="{
                               active: isSubagentRowActive(p, m),
-                              partial: subTarget === 'all' && !isSubagentRowActive(p, m) && subagentRowOwners(p, m).length > 0,
                               disabled: !isProviderReady(p)
                             }"
                             type="button"
@@ -321,9 +310,6 @@
                           >
                             <span class="mm-opt-dot"></span>
                             <span class="mm-opt-label">{{ m }}</span>
-                            <span v-if="subTarget === 'all' && subagentRowOwners(p, m).length === 1" class="subm-owner-tag">
-                              {{ subagentRowOwners(p, m)[0] === 'explore' ? 'Explore' : 'Review' }}
-                            </span>
                             <span
                               class="mm-opt-effort"
                               :class="{ off: modelThinkingLevel(p, m) === 'off' }"
@@ -359,7 +345,6 @@ import {
   thinkingShortLabel,
   type LlmProvider,
   type SubagentModelBinding,
-  type SubagentName,
   type ThinkingLevel
 } from '../data/panels'
 import {
@@ -418,15 +403,8 @@ const switchingModel = ref(false)
 const hoveredTarget = ref<{ idx: number; model: string; top: number; flipLeft: boolean } | null>(null)
 let hoverCloseTimer = 0
 
-type SubagentTargetTab = 'all' | SubagentName
-const SUBAGENT_TABS: ReadonlyArray<{ id: SubagentTargetTab; label: string }> = [
-  { id: 'all', label: 'Both' },
-  { id: 'explore', label: 'Explore' },
-  { id: 'code_review', label: 'Review' }
-]
 const subModelWrapEl = ref<HTMLElement | null>(null)
 const subModelOpen = ref(false)
-const subTarget = ref<SubagentTargetTab>('all')
 const switchingSubModel = ref(false)
 
 const streaming = computed(() => streamState.streaming)
@@ -459,39 +437,26 @@ const hoveredThinkingLevel = computed<ThinkingLevel>(() => {
 })
 
 const hasCustomSubagentModel = computed(() =>
-  llm.subagentModels.explore.mode === 'custom' || llm.subagentModels.code_review.mode === 'custom'
+  llm.subagentModels.explore.mode === 'custom'
 )
 
 const hasUnreadySubagentModel = computed(() =>
-  (llm.subagentModels.explore.mode === 'custom' && !llm.subagentModels.explore.ready) ||
-  (llm.subagentModels.code_review.mode === 'custom' && !llm.subagentModels.code_review.ready)
+  llm.subagentModels.explore.mode === 'custom' && !llm.subagentModels.explore.ready
 )
 
 const subModelBtnLabel = computed(() => {
   const ex = llm.subagentModels.explore
-  const rv = llm.subagentModels.code_review
-  if (ex.mode !== 'custom' && rv.mode !== 'custom') return 'Subagent'
-  if (ex.mode === 'custom' && rv.mode === 'custom') {
-    if (ex.model === rv.model && ex.providerId === rv.providerId) {
-      return `Sub · ${ex.model}`
-    }
-    return 'Sub · 2 custom'
-  }
-  return ex.mode === 'custom' ? `Explore · ${ex.model}` : `Review · ${rv.model}`
+  return ex.mode === 'custom' ? `Sub · ${ex.model}` : 'Subagent'
 })
 
 const subModelBtnTip = computed(() => {
   const ex = formatSubagentShort(llm.subagentModels.explore)
-  const rv = formatSubagentShort(llm.subagentModels.code_review)
-  return `Subagent LLM · Explore: ${ex} · Review: ${rv}`
+  return `Subagent LLM (Explore): ${ex}`
 })
 
-const isSubInheritActive = computed(() => {
-  if (subTarget.value === 'all') {
-    return llm.subagentModels.explore.mode !== 'custom' && llm.subagentModels.code_review.mode !== 'custom'
-  }
-  return llm.subagentModels[subTarget.value].mode !== 'custom'
-})
+const isSubInheritActive = computed(() =>
+  llm.subagentModels.explore.mode !== 'custom'
+)
 
 function formatSubagentShort(binding: SubagentModelBinding): string {
   if (binding.mode !== 'custom' || !binding.model) return 'Main'
@@ -509,21 +474,8 @@ function bindingMatchesRow(binding: SubagentModelBinding, provider: LlmProvider,
   return provider.models.includes(model)
 }
 
-function subagentRowOwners(provider: LlmProvider, model: string): SubagentName[] {
-  const owners: SubagentName[] = []
-  if (bindingMatchesRow(llm.subagentModels.explore, provider, model)) owners.push('explore')
-  if (bindingMatchesRow(llm.subagentModels.code_review, provider, model)) owners.push('code_review')
-  return owners
-}
-
 function isSubagentRowActive(provider: LlmProvider, model: string): boolean {
-  if (subTarget.value === 'all') {
-    return (
-      bindingMatchesRow(llm.subagentModels.explore, provider, model) &&
-      bindingMatchesRow(llm.subagentModels.code_review, provider, model)
-    )
-  }
-  return bindingMatchesRow(llm.subagentModels[subTarget.value], provider, model)
+  return bindingMatchesRow(llm.subagentModels.explore, provider, model)
 }
 
 function modelThinkingLevel(provider: LlmProvider, model: string): ThinkingLevel {
@@ -612,17 +564,6 @@ function toggleSubModelMenu(): void {
   if (next) {
     clearHoverPopover()
     modelMenuOpen.value = false
-    const ex = llm.subagentModels.explore
-    const rv = llm.subagentModels.code_review
-    if (
-      ex.mode === rv.mode &&
-      ex.model === rv.model &&
-      ex.providerId === rv.providerId
-    ) {
-      subTarget.value = 'all'
-    } else if (subTarget.value === 'all') {
-      subTarget.value = ex.mode === 'custom' ? 'explore' : 'code_review'
-    }
     if (!llm.loaded || !llm.providers.length) {
       void refreshLlm()
     }
@@ -645,7 +586,7 @@ async function pickSubagentInherit(): Promise<void> {
   subModelOpen.value = false
   switchingSubModel.value = true
   try {
-    await setSubagentModel(subTarget.value, 'inherit')
+    await setSubagentModel('explore', 'inherit')
   } finally {
     switchingSubModel.value = false
   }
@@ -666,7 +607,7 @@ async function pickSubagentModel(idx: number, model: string): Promise<void> {
   subModelOpen.value = false
   switchingSubModel.value = true
   try {
-    await setSubagentModel(subTarget.value, model, idx)
+    await setSubagentModel('explore', model, idx)
   } finally {
     switchingSubModel.value = false
   }

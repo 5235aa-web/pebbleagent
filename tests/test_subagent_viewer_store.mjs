@@ -121,10 +121,10 @@ check('loadSubagentHistory hydrates stored runs without overwriting live running
     {
       subagent_id: 'old_1',
       parent_tool_call_id: 'pt_old',
-      agent: 'code_review',
-      task: 'Old review',
+      agent: 'explore',
+      task: 'Old scan',
       status: 'completed',
-      summary: 'APPROVE',
+      summary: 'Found target',
       steps: [{ kind: 'tool', tool_call_id: 'x1', tool_name: 'git_diff', tool_status: 'completed', output: 'diff' }],
       timestamp: 100
     },
@@ -199,7 +199,7 @@ check('removeSubagentRun removes tab and updates activeRunId cleanly', () => {
   streamState.sessionId = 's1'
   onSubagentEvent({ session_id: 's1', subagent_id: 'r1', agent: 'explore', step_type: 'start', status: 'completed' })
   onSubagentEvent({ session_id: 's1', subagent_id: 'r2', agent: 'explore', step_type: 'start', status: 'completed' })
-  onSubagentEvent({ session_id: 's1', subagent_id: 'r3', agent: 'code_review', step_type: 'start', status: 'completed' })
+  onSubagentEvent({ session_id: 's1', subagent_id: 'r3', agent: 'explore', step_type: 'start', status: 'completed' })
   assert.equal(subagentState.activeRunId, 'r3')
 
   assert.equal(removeSubagentRun('r3'), true)

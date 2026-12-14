@@ -31,7 +31,7 @@ from ..tool_orchestrator import ToolOrchestrator
 
 logger = logging.getLogger(__name__)
 
-ALLOWED_SUBAGENTS = frozenset({"explore", "code_review"})
+ALLOWED_SUBAGENTS = frozenset({"explore"})
 STALL_REPEAT_THRESHOLD = 3
 
 
@@ -390,7 +390,7 @@ class SubagentToolsMixin:
         task: str = "",
         context: Optional[ToolExecutionContext] = None,
     ) -> str:
-        """Delegate a self-contained read-only investigation or review to a subagent."""
+        """Delegate a self-contained read-only investigation to a subagent."""
         if context is not None and getattr(context, "subagent_depth", 0) >= 1:
             return "Error: Subagent nesting is not allowed (max depth = 1)."
 
@@ -405,7 +405,7 @@ class SubagentToolsMixin:
 
         task_text = (task or "").strip()
         if not task_text:
-            return "Error: task is required. Describe what the subagent should investigate or review."
+            return "Error: task is required. Describe what the subagent should investigate."
 
         agent_def = get_cached_agent(agent_name)
         if agent_def is None:

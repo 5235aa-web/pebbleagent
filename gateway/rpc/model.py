@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 _SHAPING_KEYS = ("extraHeaders", "sessionHeader", "reasoningMode", "maxEffort")
 _VALID_EFFORTS = ("low", "medium", "high", "max")
 _BASE_URL_RE = re.compile(r"^https?://", re.IGNORECASE)
-SUBAGENT_NAMES = ("explore", "code_review")
+SUBAGENT_NAMES = ("explore",)
 
 
 def _normalize_model_thinking(srv, raw_map, allowed_models=None) -> dict:

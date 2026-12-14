@@ -141,10 +141,10 @@ async def run_tests() -> int:
         opts0 = call("model.options")["result"]
         sub0 = opts0.get("subagentModels") or {}
         check(
-            "model.options defaults explore and code_review to inherit",
+            "model.options defaults explore to inherit and omits code_review",
             sub0.get("explore", {}).get("mode") == "inherit"
-            and sub0.get("code_review", {}).get("mode") == "inherit"
-            and sub0.get("explore", {}).get("ready") is True,
+            and sub0.get("explore", {}).get("ready") is True
+            and "code_review" not in sub0,
             str(sub0),
         )
 
@@ -156,7 +156,6 @@ async def run_tests() -> int:
         prov_after = read_json("llm_providers.json")
         agent_after = read_json("agent_model_config.json")
         explore_snap = (res_set.get("subagentModels") or {}).get("explore") or {}
-        review_snap = (res_set.get("subagentModels") or {}).get("code_review") or {}
         check(
             "model.subagent.set updates explore only and keeps activeProviderIndex and code_agent",
             res_set.get("ok") is True
@@ -165,26 +164,28 @@ async def run_tests() -> int:
             and explore_snap.get("mode") == "custom"
             and explore_snap.get("model") == "fast-explore"
             and explore_snap.get("providerId") == "prov-fast"
-            and explore_snap.get("providerName") == "FastVendor"
-            and review_snap.get("mode") == "inherit",
+            and explore_snap.get("providerName") == "FastVendor",
             f"res={res_set}, active={prov_after.get('activeProviderIndex')}",
         )
 
         # 3. Duplicate model ID disambiguation via providerId
         res_dup = call(
             "model.subagent.set",
-            {"agent": "code_review", "model": "shared-model", "providerIndex": 1},
+            {"agent": "explore", "model": "shared-model", "providerIndex": 1},
         )["result"]
         svc = get_agent_chat_service_v2()
-        review_cfg = svc._get_llm_config("code_review")
+        explore_cfg = svc._get_llm_config("explore")
         check(
             "duplicate model id resolves to bound providerId rather than activeProviderIndex",
             res_dup.get("ok") is True
-            and review_cfg.get("model") == "shared-model"
-            and review_cfg.get("base_url") == "https://fast.example/v1"
-            and review_cfg.get("api_key") == "key-fast",
-            str(review_cfg),
+            and explore_cfg.get("model") == "shared-model"
+            and explore_cfg.get("base_url") == "https://fast.example/v1"
+            and explore_cfg.get("api_key") == "key-fast",
+            str(explore_cfg),
         )
+
+        # Restore explore to fast-explore before step 4
+        call("model.subagent.set", {"agent": "explore", "model": "fast-explore", "providerIndex": 1})
 
         # 4. Subagent runtime uses independent provider & model_thinking when overridden
         seen_calls = []
@@ -242,10 +243,9 @@ async def run_tests() -> int:
         res_reset = call("model.subagent.set", {"agent": "all", "model": "inherit"})["result"]
         opts1 = call("model.options")["result"]["subagentModels"]
         check(
-            "reset all restores inherit for both subagents",
+            "reset all restores inherit for explore subagent",
             res_reset.get("ok") is True
-            and opts1.get("explore", {}).get("mode") == "inherit"
-            and opts1.get("code_review", {}).get("mode") == "inherit",
+            and opts1.get("explore", {}).get("mode") == "inherit",
             str(opts1),
         )
 
@@ -265,14 +265,16 @@ async def run_tests() -> int:
 
         # 6. Validation guards
         bad_agent = call("model.subagent.set", {"agent": "code_agent", "model": "main-pro"})["result"]
+        bad_review = call("model.subagent.set", {"agent": "code_review", "model": "main-pro"})["result"]
         bad_unready = call("model.subagent.set", {"agent": "explore", "model": "broken-model"})["result"]
         bad_missing = call("model.subagent.set", {"agent": "explore", "model": "non-existent"})["result"]
         check(
-            "validation rejects non-subagent, unready provider model, and unknown model",
+            "validation rejects non-subagent, removed code_review, unready provider model, and unknown model",
             bad_agent.get("ok") is False
+            and bad_review.get("ok") is False
             and bad_unready.get("ok") is False
             and bad_missing.get("ok") is False,
-            f"{bad_agent} / {bad_unready} / {bad_missing}",
+            f"{bad_agent} / {bad_review} / {bad_unready} / {bad_missing}",
         )
 
     finally:

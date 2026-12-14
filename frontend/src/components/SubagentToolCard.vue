@@ -68,10 +68,9 @@ const toneClass = computed(() => {
 })
 
 const labelText = computed(() => {
-  const isReview = parsed.value.agent === 'code_review'
-  if (isRunning.value) return isReview ? 'reviewing' : 'exploring'
-  if (props.call.status === 'completed') return isReview ? 'reviewed' : 'explored'
-  return isReview ? 'review' : 'exploring'
+  if (isRunning.value) return 'exploring'
+  if (props.call.status === 'completed') return 'explored'
+  return 'exploring'
 })
 
 const nowTick = ref(Date.now())

@@ -75,28 +75,29 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "function": {
                 "name": "read_file",
                 "description": (
-                    "读取文件内容。支持文本/代码/配置文件（自动识别 UTF-8/BOM/GBK/UTF-16 编码，"
-                    "默认输出 1-based 行号前缀 `行号|内容`，便于精确引用与调用 lsp）以及常见本地图片"
-                    "（png/jpg/jpeg/gif/webp/bmp，将附带到对话供视觉检查）。大文件可用 start_line/end_line 分段读取。"
+                    "Read file contents. Supports text/code/config files (auto-detects UTF-8/BOM/GBK/UTF-16; "
+                    "prefixes lines with 1-based `LINE|content` by default for exact citations and lsp calls) "
+                    "and common local images (png/jpg/jpeg/gif/webp/bmp, attached for visual inspection). "
+                    "Use start_line/end_line for large files."
                 ),
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "file_path": {
                             "type": "string",
-                            "description": "文件路径（绝对路径或相对路径）"
+                            "description": "File path (absolute or relative)"
                         },
                         "start_line": {
                             "type": "integer",
-                            "description": "起始行号（1-based，可选）"
+                            "description": "Start line number (1-based, optional)"
                         },
                         "end_line": {
                             "type": "integer",
-                            "description": "结束行号（1-based，可选）"
+                            "description": "End line number (1-based, optional)"
                         },
                         "show_line_numbers": {
                             "type": "boolean",
-                            "description": "是否在每行前显示 1-based 行号前缀（格式 `行号|内容`，默认 true）",
+                            "description": "Prefix each line with 1-based `LINE|content` (default true)",
                             "default": True
                         }
                     },
@@ -108,21 +109,21 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": "write_file",
-                "description": "写入文件内容。如果文件不存在则创建。",
+                "description": "Write content to a file, creating it if it does not exist.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "file_path": {
                             "type": "string",
-                            "description": "文件路径"
+                            "description": "File path"
                         },
                         "content": {
                             "type": "string",
-                            "description": "要写入的内容"
+                            "description": "Content to write"
                         },
                         "mode": {
                             "type": "string",
-                            "description": "写入模式",
+                            "description": "Write mode",
                             "enum": ["write", "append"],
                             "default": "write"
                         }
@@ -136,44 +137,44 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "function": {
                 "name": "edit_file",
                 "description": (
-                    "编辑已存在的文件，写回时自动保留原文件编码（UTF-8/BOM/GBK/UTF-16）与换行符（CRLF/LF）。支持：\n"
-                    "1.【多处修改推荐】原子批量编辑（edits 数组）：同一文件多处修改一次提交，全部校验通过才写盘，任一失败整体回滚。\n"
-                    "2.【单处最推荐】搜索-替换块（search_block + replace_block）：提供代码片段及前后各 1-3 行上下文，引擎使用模糊匹配自动定位唯一位置。\n"
-                    "3.【精确替换】字符串匹配（old_string + new_string）：精确查找并替换文本，old_string 须在文件中唯一（或设 replace_all=true）。\n\n"
-                    "使用前必须先用 read_file 读取目标文件，且代码须从行号前缀（`行号|`）后的实际内容复制（不含行号和 `|`）。新建文件请用 write_file。"
+                    "Edit an existing file while preserving its original encoding (UTF-8/BOM/GBK/UTF-16) and line endings (CRLF/LF). Modes:\n"
+                    "1. [Preferred for multiple edits] Atomic batch edits (`edits` array): apply multiple edits to one file together; rolls back all if any fails.\n"
+                    "2. [Preferred for single edit] Search/replace block (`search_block` + `replace_block`): provide target snippet with 1-3 surrounding context lines for fuzzy unique matching.\n"
+                    "3. [Exact replacement] String match (`old_string` + `new_string`): exact match; `old_string` must be unique (or set `replace_all=true`).\n\n"
+                    "Read the file with `read_file` first and copy code after the `LINE|` prefix (excluding line number and `|`). Use `write_file` for new files."
                 ),
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "file_path": {
                             "type": "string",
-                            "description": "文件路径（绝对路径或相对于项目目录的路径）"
+                            "description": "File path (absolute or relative to project root)"
                         },
                         "edits": {
                             "type": "array",
-                            "description": "原子批量编辑列表（单文件多处修改时使用，不可与顶层 search_block/old_string 同时传）。每项支持 search_block/replace_block 或 old_string/new_string/replace_all。",
+                            "description": "Atomic batch edits for one file (do not combine with top-level search_block/old_string). Each item takes search_block/replace_block or old_string/new_string/replace_all.",
                             "items": {
                                 "type": "object",
                                 "properties": {
                                     "search_block": {
                                         "type": "string",
-                                        "description": "待替换代码片段及上下文（建议前后各 1-3 行）"
+                                        "description": "Code snippet to replace with 1-3 lines of surrounding context"
                                     },
                                     "replace_block": {
                                         "type": "string",
-                                        "description": "替换后的新代码片段"
+                                        "description": "Replacement code snippet"
                                     },
                                     "old_string": {
                                         "type": "string",
-                                        "description": "精确待替换旧文本"
+                                        "description": "Exact text to replace"
                                     },
                                     "new_string": {
                                         "type": "string",
-                                        "description": "替换后的新文本"
+                                        "description": "Replacement text"
                                     },
                                     "replace_all": {
                                         "type": "boolean",
-                                        "description": "是否替换所有匹配项（默认 false）",
+                                        "description": "Replace all matches (default false)",
                                         "default": False
                                     }
                                 }
@@ -181,23 +182,23 @@ def get_tools_definition() -> List[Dict[str, Any]]:
                         },
                         "search_block": {
                             "type": "string",
-                            "description": "待替换代码片段及上下文（建议前后各 1-3 行，确保唯一匹配）"
+                            "description": "Code snippet to replace with 1-3 surrounding context lines for unique matching"
                         },
                         "replace_block": {
                             "type": "string",
-                            "description": "替换后的新代码片段（保持相同缩进；删除时传空字符串或仅留上下文）"
+                            "description": "Replacement code snippet (keep matching indentation; pass empty string or context-only to delete)"
                         },
                         "old_string": {
                             "type": "string",
-                            "description": "精确待替换旧文本（须在文件中唯一，否则提供更多上下文或设 replace_all=true）"
+                            "description": "Exact text to replace (must be unique in file, or add context / set replace_all=true)"
                         },
                         "new_string": {
                             "type": "string",
-                            "description": "替换后的新文本（删除时传空字符串）"
+                            "description": "Replacement text (empty string to delete)"
                         },
                         "replace_all": {
                             "type": "boolean",
-                            "description": "是否替换文件中所有匹配的 old_string（默认 false）",
+                            "description": "Replace all matching occurrences of old_string (default false)",
                             "default": False
                         }
                     },
@@ -209,17 +210,17 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": "delete_file",
-                "description": "删除文件或目录。",
+                "description": "Delete a file or directory.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "path": {
                             "type": "string",
-                            "description": "要删除的文件或目录路径"
+                            "description": "Path to the file or directory to delete"
                         },
                         "recursive": {
                             "type": "boolean",
-                            "description": "是否递归删除目录",
+                            "description": "Recursively delete directory contents",
                             "default": False
                         }
                     },
@@ -231,17 +232,17 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": "move_file",
-                "description": "移动/重命名文件或目录。",
+                "description": "Move or rename a file or directory.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "source": {
                             "type": "string",
-                            "description": "源路径"
+                            "description": "Source path"
                         },
                         "destination": {
                             "type": "string",
-                            "description": "目标路径"
+                            "description": "Destination path"
                         }
                     },
                     "required": ["source", "destination"]
@@ -254,79 +255,79 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "function": {
                 "name": "grep",
                 "description": (
-                    "搜索文件内容（基于 ripgrep，不可用时回退 Python）。只读操作，可并发执行。"
-                    "默认启用 smart-case、遵循 .gitignore 并跳过隐藏目录（显式指定目标文件或隐藏目录时自动包含）。"
+                    "Search file contents (powered by ripgrep, with Python fallback). Read-only and concurrency-safe. "
+                    "Uses smart-case by default, respects .gitignore, and skips hidden directories unless explicitly targeted."
                 ),
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "pattern": {
                             "type": "string",
-                            "description": "搜索模式（默认正则；含 () [] . $ \\ 等字面符号时设 fixed_strings=true）"
+                            "description": "Search pattern (regex by default; set fixed_strings=true for literal symbols like () [] . $ \\)"
                         },
                         "path": {
                             "type": "string",
-                            "description": "搜索文件或目录路径（默认项目根目录）"
+                            "description": "File or directory to search (defaults to project root)"
                         },
                         "glob": {
                             "type": "string",
-                            "description": "文件过滤模式（如 *.py、src/**/*.ts、*.{ts,vue} 或 *.ts,*.vue）"
+                            "description": "File filter glob (e.g. *.py, src/**/*.ts, *.{ts,vue}, or *.ts,*.vue)"
                         },
                         "output_mode": {
                             "type": "string",
-                            "description": "输出模式",
+                            "description": "Output mode",
                             "enum": ["files_with_matches", "content", "count"],
                             "default": "files_with_matches"
                         },
                         "fixed_strings": {
                             "type": "boolean",
-                            "description": "按字面字符串精确匹配而非正则（等价 rg -F）",
+                            "description": "Literal string match instead of regex (like rg -F)",
                             "default": False
                         },
                         "-i": {
                             "type": "boolean",
-                            "description": "强制忽略大小写（默认 false 时使用 smart-case）",
+                            "description": "Force case-insensitive search (uses smart-case when false)",
                             "default": False
                         },
                         "-n": {
                             "type": "boolean",
-                            "description": "显示行号",
+                            "description": "Show line numbers",
                             "default": True
                         },
                         "-A": {
                             "type": "integer",
-                            "description": "显示匹配后行数"
+                            "description": "Lines of trailing context after each match"
                         },
                         "-B": {
                             "type": "integer",
-                            "description": "显示匹配前行数"
+                            "description": "Lines of leading context before each match"
                         },
                         "-C": {
                             "type": "integer",
-                            "description": "显示匹配前后行数"
+                            "description": "Lines of context before and after each match"
                         },
                         "type": {
                             "type": "string",
-                            "description": "文件类型（如 py、ts、js、vue、rust、md）"
+                            "description": "File type filter (e.g. py, ts, js, vue, rust, md)"
                         },
                         "include_hidden": {
                             "type": "boolean",
-                            "description": "搜索隐藏文件与目录（如 .github、.env）",
+                            "description": "Include hidden files and directories (e.g. .github, .env)",
                             "default": False
                         },
                         "no_ignore": {
                             "type": "boolean",
-                            "description": "忽略 .gitignore/.ignore 规则",
+                            "description": "Ignore .gitignore/.ignore rules",
                             "default": False
                         },
                         "multiline": {
                             "type": "boolean",
-                            "description": "跨行正则匹配",
+                            "description": "Allow multiline regex matches",
                             "default": False
                         },
                         "head_limit": {
                             "type": "integer",
-                            "description": "结果数量上限（0 表示不限制）",
+                            "description": "Max results to return (0 for unlimited)",
                             "default": 250
                         }
                     },
@@ -338,17 +339,17 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": "glob",
-                "description": "使用 glob 模式匹配查找文件。只读操作，可以并发执行。",
+                "description": "Find files matching a glob pattern. Read-only and concurrency-safe.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "pattern": {
                             "type": "string",
-                            "description": "glob 模式（如 **/*.py）"
+                            "description": "Glob pattern (e.g. **/*.py)"
                         },
                         "path": {
                             "type": "string",
-                            "description": "搜索路径"
+                            "description": "Search root directory"
                         }
                     },
                     "required": ["pattern"]
@@ -359,18 +360,18 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": "ls",
-                "description": "列出目录内容。只读操作，可以并发执行。",
+                "description": "List directory contents. Read-only and concurrency-safe.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "path": {
                             "type": "string",
-                            "description": "目录路径"
+                            "description": "Directory path"
                         },
                         "ignore": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": "忽略的模式列表"
+                            "description": "Glob patterns to ignore"
                         }
                     },
                     "required": ["path"]
@@ -382,13 +383,13 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": "git_status",
-                "description": "获取Git状态。只读操作，可以并发执行。",
+                "description": "Get Git working tree status. Read-only and concurrency-safe.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "repo_path": {
                             "type": "string",
-                            "description": "仓库路径",
+                            "description": "Repository path",
                             "default": "."
                         }
                     },
@@ -400,18 +401,18 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": "git_log",
-                "description": "获取Git日志。只读操作，可以并发执行。",
+                "description": "Get recent Git commit log. Read-only and concurrency-safe.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "repo_path": {
                             "type": "string",
-                            "description": "仓库路径",
+                            "description": "Repository path",
                             "default": "."
                         },
                         "count": {
                             "type": "integer",
-                            "description": "提交数量",
+                            "description": "Number of commits",
                             "default": 10
                         }
                     },
@@ -423,18 +424,18 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": "git_diff",
-                "description": "获取Git差异。只读操作，可以并发执行。",
+                "description": "Get Git diff. Read-only and concurrency-safe.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "repo_path": {
                             "type": "string",
-                            "description": "仓库路径",
+                            "description": "Repository path",
                             "default": "."
                         },
                         "target": {
                             "type": "string",
-                            "description": "比较目标"
+                            "description": "Diff target (commit, branch, or ref)"
                         }
                     },
                     "required": []
@@ -446,23 +447,23 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": "fetch_url",
-                "description": "抓取网页内容。纯 HTTP 请求，不执行 JS；需要 JS 渲染或页面交互时改用 browser(action=\"navigate\")。",
+                "description": "Fetch web page content via plain HTTP (does not execute JS; use browser(action=\"navigate\") when JS rendering or interaction is needed).",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "url": {
                             "type": "string",
-                            "description": "URL地址，必须以 http:// 或 https:// 开头"
+                            "description": "URL starting with http:// or https://"
                         },
                         "mode": {
                             "type": "string",
                             "enum": ["auto", "text", "raw"],
-                            "description": "auto：按 Content-Type 决定（HTML 剥标签，其余原样）；text：强制剥标签返回正文；raw：返回原始响应体。默认 auto",
+                            "description": "auto (strip HTML tags by Content-Type, keep others raw), text (always strip tags), or raw (raw body); default auto",
                             "default": "auto"
                         },
                         "timeout": {
                             "type": "integer",
-                            "description": "超时时间（秒）",
+                            "description": "Timeout in seconds",
                             "default": 30
                         }
                     },
@@ -475,7 +476,7 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": "todo_write",
-                "description": "更新任务列表。写操作，需要串行执行。",
+                "description": "Update the task checklist. Write operation; executes serially.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -495,7 +496,7 @@ def get_tools_definition() -> List[Dict[str, Any]]:
                                     }
                                 }
                             },
-                            "description": "任务列表"
+                            "description": "Task list items"
                         }
                     },
                     "required": ["todos"]
@@ -507,7 +508,7 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": "clarify",
-                "description": "向用户提出澄清问题（最多 5 个），用于在动手前确认方向或选择。需要等待用户响应，必须串行执行。",
+                "description": "Ask the user up to 5 clarification questions to confirm direction or choices before acting. Blocks for user input; executes serially.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -516,24 +517,24 @@ def get_tools_definition() -> List[Dict[str, Any]]:
                             "items": {
                                 "type": "object",
                                 "properties": {
-                                    "title": {"type": "string", "description": "短标题，2-8 字"},
-                                    "prompt": {"type": "string", "description": "问题正文"},
+                                    "title": {"type": "string", "description": "Short label (2-8 words)"},
+                                    "prompt": {"type": "string", "description": "Question text"},
                                     "options": {
                                         "type": "array",
                                         "items": {
                                             "type": "object",
                                             "properties": {
-                                                "label": {"type": "string", "description": "选项文字"},
-                                                "detail": {"type": "string", "description": "选项说明"}
+                                                "label": {"type": "string", "description": "Option label"},
+                                                "detail": {"type": "string", "description": "Option description"}
                                             },
                                             "required": ["label"]
                                         }
                                     },
-                                    "multiple": {"type": "boolean", "description": "是否允许多选", "default": False}
+                                    "multiple": {"type": "boolean", "description": "Allow selecting multiple options", "default": False}
                                 },
                                 "required": ["prompt", "options"]
                             },
-                            "description": "问题列表（1-5 个）"
+                            "description": "Question list (1-5 items)"
                         }
                     },
                     "required": ["questions"]
@@ -573,11 +574,11 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "function": {
                 "name": "bg_process",
                 "description": (
-                    "统一管理当前会话的后台进程（由 powershell run_in_background=True 启动）。支持 action：\n"
-                    "- list — 列出当前会话所有后台进程（task_id、运行状态、PID、退出码、未读日志字节）\n"
-                    "- output {task_id, wait_ms?, max_chars?} — 读取自上次查看以来新增的增量输出（可设 wait_ms 等待新输出或退出）\n"
-                    "- input {task_id, input, newline?} — 向运行中进程的标准输入发送文本\n"
-                    "- kill {task_id} — 终止后台进程树并回收最终输出"
+                    "Manage background processes started in the current session (via powershell run_in_background=True). Actions:\n"
+                    "- list — list all session background tasks (task_id, status, PID, exit code, unread bytes)\n"
+                    "- output {task_id, wait_ms?, max_chars?} — read incremental output since last check (optionally wait up to wait_ms)\n"
+                    "- input {task_id, input, newline?} — send text to a running process's stdin\n"
+                    "- kill {task_id} — terminate the process tree and collect final output"
                 ),
                 "parameters": {
                     "type": "object",
@@ -585,29 +586,29 @@ def get_tools_definition() -> List[Dict[str, Any]]:
                         "action": {
                             "type": "string",
                             "enum": ["list", "output", "input", "kill"],
-                            "description": "管理动作"
+                            "description": "Management action"
                         },
                         "task_id": {
                             "type": "string",
-                            "description": "后台任务 ID（output/input/kill 必填）"
+                            "description": "Background task ID (required for output/input/kill)"
                         },
                         "input": {
                             "type": "string",
-                            "description": "写入标准输入的文本（action='input' 必填）"
+                            "description": "Text to write to stdin (required for action='input')"
                         },
                         "newline": {
                             "type": "boolean",
-                            "description": "action='input' 时若结尾无换行则自动补换行",
+                            "description": "Append newline if missing when action='input'",
                             "default": True
                         },
                         "wait_ms": {
                             "type": "integer",
-                            "description": "action='output' 时最多等待新输出或进程退出的毫秒数（0-30000）",
+                            "description": "Max milliseconds to wait for new output or exit when action='output' (0-30000)",
                             "default": 0
                         },
                         "max_chars": {
                             "type": "integer",
-                            "description": "最多返回的增量字符数（超长保留最新部分）",
+                            "description": "Max incremental characters to return (keeps newest tail if exceeded)",
                             "default": 16000
                         }
                     },
@@ -621,21 +622,21 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "function": {
                 "name": "browser",
                 "description": (
-                    "内置桌面真实浏览器（WebView2，保留登录态与 Cookie，支持多标签页与视觉截图）。通过 action + params 调度子功能：\n"
-                    "- search {query, engine?, tab_id?} — 联网搜索（默认 Google；遇人机验证立即停止并提示用户手动完成；仅非验证加载失败时降级 Bing 国际版）\n"
-                    "- navigate {url, wait_ms?, tab_id?} — 打开 http/https 页面并返回 [ref] 与可见文本\n"
-                    "- snapshot {offset?, limit?, text_offset?, max_text?, tab_id?} — 读取/分页获取当前页 [ref]、<select> 选项及正文（同时自动附带新增的控制台报错、未捕获异常与 4xx/5xx 网络失败）\n"
-                    "- screenshot {tab_id?} — 截取 PNG 视觉截图附入对话供看图（返回图像尺寸与 CSS 视口/DPR）\n"
-                    "- logs {only_new?, include_warnings?, clear?, limit?, tab_id?} — 查看当前标签页缓冲的 Console 报错/警告、未捕获 JS 异常与 4xx/5xx 失败请求\n"
-                    "- click {ref|selector|(x,y,coordinate_space?), button?, double_click?, tab_id?} — 点击元素或视口坐标\n"
-                    "- hover {ref|selector|(x,y,coordinate_space?), tab_id?} — 鼠标悬停触发菜单/Tooltip\n"
-                    "- press_key {key, ref|selector?, tab_id?} — 发送真实按键或组合键（Escape/Tab/Enter/ArrowDown/PageDown/Ctrl+A 等）\n"
-                    "- select {ref|selector, value|label|index, tab_id?} — 选择 <select> 下拉框选项\n"
-                    "- type {text, ref|selector, submit?, clear?, tab_id?} — 在输入框填表并可选回车提交\n"
-                    "- scroll {direction?, amount?, ref|selector?, tab_id?} — 滚动页面或指定内部容器（up/down/top/bottom/left/right）\n"
-                    "- wait {selector?, text?, gone?, timeout_ms?, tab_id?} — 条件等待元素/文本出现或消失\n"
+                    "Built-in desktop browser (WebView2; preserves login state/cookies, supports multi-tab and screenshots). Dispatch via action + params:\n"
+                    "- search {query, engine?, tab_id?} — web search (Google default; stops on CAPTCHA for user handoff; falls back to Bing US on non-CAPTCHA load errors)\n"
+                    "- navigate {url, wait_ms?, tab_id?} — open http/https URL and return [ref] elements + visible text\n"
+                    "- snapshot {offset?, limit?, text_offset?, max_text?, tab_id?} — read/paginate [ref] elements, <select> options, and text (auto-attaches new console errors, uncaught exceptions, and 4xx/5xx network failures)\n"
+                    "- screenshot {tab_id?} — capture PNG screenshot for vision inspection (with CSS viewport/DPR)\n"
+                    "- logs {only_new?, include_warnings?, clear?, limit?, tab_id?} — read buffered console errors/warnings, uncaught JS exceptions, and 4xx/5xx failed network requests\n"
+                    "- click {ref|selector|(x,y,coordinate_space?), button?, double_click?, tab_id?} — click element or viewport coordinates\n"
+                    "- hover {ref|selector|(x,y,coordinate_space?), tab_id?} — hover over element or coordinates\n"
+                    "- press_key {key, ref|selector?, tab_id?} — send real key or shortcut (Escape/Tab/Enter/ArrowDown/PageDown/Ctrl+A)\n"
+                    "- select {ref|selector, value|label|index, tab_id?} — choose <select> option\n"
+                    "- type {text, ref|selector, submit?, clear?, tab_id?} — fill input/textarea and optionally submit\n"
+                    "- scroll {direction?, amount?, ref|selector?, tab_id?} — scroll page or inner container (up/down/top/bottom/left/right)\n"
+                    "- wait {selector?, text?, gone?, timeout_ms?, tab_id?} — wait until selector/text appears or disappears\n"
                     "- back {tab_id?} | tabs {} | new_tab {url?, activate?} | switch_tab {tab_id} | close_tab {tab_id}\n"
-                    "- help {topic?} — 查看指定 action 或全部动作的完整参数说明与示例"
+                    "- help {topic?} — show full parameter docs and examples"
                 ),
                 "parameters": {
                     "type": "object",
@@ -662,11 +663,11 @@ def get_tools_definition() -> List[Dict[str, Any]]:
                                 "switch_tab",
                                 "close_tab",
                             ],
-                            "description": "要执行的浏览器子操作"
+                            "description": "Browser action to perform"
                         },
                         "params": {
                             "type": "object",
-                            "description": "该 action 对应的参数对象（如 {\"query\": \"...\"} 或 {\"ref\": 1}）",
+                            "description": "Action parameter object (e.g. {\"query\": \"...\"} or {\"ref\": 1})",
                             "additionalProperties": True
                         }
                     },
@@ -678,17 +679,17 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": "browser_download",
-                "description": "下载文件并保存到当前项目工作区目录。支持文档(pdf/doc/xlsx)、图片(png/jpg)、压缩包(zip/rar)等常见文件。",
+                "description": "Download a file directly into the active project workspace (documents, images, archives, etc.).",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "url": {
                             "type": "string",
-                            "description": "文件的直接下载URL"
+                            "description": "Direct download URL"
                         },
                         "filename": {
                             "type": "string",
-                            "description": "保存的文件名（可选，包含扩展名）"
+                            "description": "Output filename (optional, with extension)"
                         }
                     },
                     "required": ["url"]
@@ -700,7 +701,7 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": "list_skills",
-                "description": "列出所有可用的技能。只读操作，可以并发执行。",
+                "description": "List all available skills. Read-only and concurrency-safe.",
                 "parameters": {
                     "type": "object",
                     "properties": {},
@@ -712,13 +713,13 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": "load_skill",
-                "description": "加载指定技能的完整内容。只读操作，可以并发执行。",
+                "description": "Load full instructions for a named skill. Read-only and concurrency-safe.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "name": {
                             "type": "string",
-                            "description": "技能名称"
+                            "description": "Skill name"
                         }
                     },
                     "required": ["name"]
@@ -731,16 +732,16 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "function": {
                 "name": "lsp",
                 "description": (
-                    "多语言 LSP 代码智能查询（支持 Python、TypeScript/JS、Rust、Go、C/C++："
-                    "诊断报错查询、定义跳转、引用查找、悬停类型、文档/工作区符号、接口实现、调用层次）。"
-                    "只读操作，可以并发执行。"
+                    "Multi-language LSP code intelligence (Python, TypeScript/JS, Rust, Go, C/C++: "
+                    "diagnostics, go-to-definition, find references, hover types, document/workspace symbols, "
+                    "implementations, call hierarchy). Read-only and concurrency-safe."
                 ),
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "action": {
                             "type": "string",
-                            "description": "LSP 操作类型",
+                            "description": "LSP query action",
                             "enum": [
                                 "diagnostics",
                                 "go_to_definition",
@@ -756,24 +757,24 @@ def get_tools_definition() -> List[Dict[str, Any]]:
                         },
                         "file_path": {
                             "type": "string",
-                            "description": "文件路径（除 workspace_symbol 外均建议提供；diagnostics 不传时返回工作区已加载文件的诊断缓存）"
+                            "description": "File path (recommended except for workspace_symbol; omit on diagnostics to read cached workspace diagnostics)"
                         },
                         "line": {
                             "type": "integer",
-                            "description": "行号（从1开始；位置类操作必需）"
+                            "description": "1-based line number (required for position-based queries)"
                         },
                         "character": {
                             "type": "integer",
-                            "description": "列号/字符位置（从1开始；位置类操作必需）"
+                            "description": "1-based column/character offset (required for position-based queries)"
                         },
                         "query": {
                             "type": "string",
-                            "description": "工作区符号搜索关键词（仅 workspace_symbol 使用，留空返回所有项目符号）",
+                            "description": "Workspace symbol query string (workspace_symbol only; empty returns all project symbols)",
                             "default": ""
                         },
                         "severity": {
                             "type": "string",
-                            "description": "仅 diagnostics 使用：'all' 返回 Error 与 Warning（默认），'error' 仅返回 Error",
+                            "description": "diagnostics only: 'all' returns errors and warnings (default), 'error' returns errors only",
                             "enum": ["all", "error"],
                             "default": "all"
                         }
@@ -824,22 +825,22 @@ def get_tools_definition() -> List[Dict[str, Any]]:
             "function": {
                 "name": "subagent",
                 "description": (
-                    "委派独立的只读子代理执行耗时探索或代码审查，避免大量中间搜索/文件读取污染主对话上下文。"
-                    "只读操作，可并发委派多个互不依赖的调研任务。"
-                    "已知确切文件且只需 1-2 次读取时请直接用 read_file/grep；需要跨 3 个以上文件摸底或独立审查变更时再委派。"
+                    "Delegate an isolated read-only subagent for multi-file codebase exploration without polluting the main context. "
+                    "Read-only; independent tasks may run in parallel. "
+                    "Use read_file/grep directly when only 1-2 targeted reads are needed; delegate when surveying 3+ files."
                 ),
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "agent": {
                             "type": "string",
-                            "description": "子代理类型：explore（跨文件代码探索定位）或 code_review（变更审查与缺陷排查）",
-                            "enum": ["explore", "code_review"],
+                            "description": "Subagent type: explore (cross-file code search and investigation)",
+                            "enum": ["explore"],
                             "default": "explore"
                         },
                         "task": {
                             "type": "string",
-                            "description": "清晰、自包含的任务说明，写明调研目标及期望返回的信息（如相关文件路径、1-based 行号与符号签名）"
+                            "description": "Clear, self-contained task brief stating the goal and expected output (file paths, 1-based line numbers, symbol signatures)"
                         }
                     },
                     "required": ["agent", "task"]

@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Step 1 tests for read-only subagents (explore, code_review), deny_tools_for_children,
+"""Step 1 tests for read-only subagent (explore), deny_tools_for_children,
 and isolated subagent execution.
 
 Run: python tests/test_subagent_step1.py   (exit 0 = pass)
@@ -90,11 +90,11 @@ async def run_tests() -> int:
     try:
         clear_agent_cache()
         explore_def = load_agent_yaml("explore")
-        review_def = load_agent_yaml("code_review")
+        removed_review_def = load_agent_yaml("code_review")
         code_def = load_agent_yaml("code_agent")
 
         check("explore.yaml loads", explore_def is not None and explore_def.tools.enforce is True)
-        check("code_review.yaml loads", review_def is not None and review_def.tools.enforce is True)
+        check("code_review.yaml removed", removed_review_def is None)
         check(
             "code_agent denies subagent for children",
             code_def is not None and "subagent" in get_denied_tools_for_child("code_agent"),
@@ -145,6 +145,9 @@ async def run_tests() -> int:
 
         r_bad_agent = await ex._tool_subagent(agent="unknown_agent", task="hi")
         check("subagent rejects unknown agent", r_bad_agent.startswith("Error: unknown"), r_bad_agent)
+
+        r_removed_review = await ex._tool_subagent(agent="code_review", task="Review diff")
+        check("subagent rejects removed code_review", r_removed_review.startswith("Error: unknown"), r_removed_review)
 
         r_empty_task = await ex._tool_subagent(agent="explore", task="   ")
         check("subagent rejects empty task", r_empty_task.startswith("Error: task is required"), r_empty_task)
@@ -242,7 +245,7 @@ async def run_tests() -> int:
             parent_llm_config={"api_key": "k", "base_url": "http://localhost:1", "model": "test-model"},
             parent_model="test-model",
         )
-        r_cancel = await ex._tool_subagent(agent="code_review", task="Review diff", context=cancel_ctx)
+        r_cancel = await ex._tool_subagent(agent="explore", task="Scan diff", context=cancel_ctx)
         check("subagent respects parent cancel_event", "cancelled" in r_cancel.lower(), r_cancel)
 
         # Unlimited iterations (> 16 steps) succeed cleanly

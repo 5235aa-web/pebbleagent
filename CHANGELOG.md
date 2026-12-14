@@ -7,10 +7,16 @@ which is what the in-app update sheet shows before installing. Add the section
 before running `npm run release`; the release stops if it is missing, because a
 feed with empty notes tells the user nothing.
 
+## 1.5.4
+
+- Standardized all 24 built-in tool schema descriptions in `agent_core/tool_definitions.py` to concise English, reducing serialized schema overhead from 5,876 to 4,925 `cl100k_base` tokens (~16.2% reduction).
+
 ## 1.5.3
 
 - Added runtime error telemetry to the built-in WebView2 browser (`frontend/src-tauri/src/browser.rs`, `frontend/src-tauri/src/lib.rs`, `frontend/src/data/embeddedBrowser.ts`, `agent_core/tool_impl/browser.py`, `agent_core/tool_definitions.py`, `tests/test_embedded_browser.py`): subscribed each tab to CDP `Runtime.consoleAPICalled`, `Runtime.exceptionThrown`, `Log.entryAdded`, `Network.requestWillBeSent`, `Network.responseReceived`, and `Network.loadingFailed` events, automatically surfaced new console errors, uncaught JS exceptions, and 4xx/5xx/failed network requests in `browser` snapshot/navigation/interaction/screenshot outputs, and added a read-only `browser(action="logs")` action to inspect or clear the full per-tab log buffer.
 - Removed the bundled `chrome-devtools` MCP server from `.mcp.json` and `mcp_install.json` (and updated `tests/test_mcp_install_and_config.py`, `tests/test_agent_tool_policy.py`) now that the built-in desktop browser covers DOM interaction, visual screenshots, and runtime console/network error telemetry natively without external Node/Chrome dependencies.
+- Standardized all 24 built-in tool schema descriptions in `agent_core/tool_definitions.py` to concise English, reducing serialized schema overhead from 5,876 to 4,925 `cl100k_base` tokens (~16.2% reduction).
+- Removed the `code_review` subagent (`code_review.yaml`, `code_review_prompt.md`), keeping `explore` as the sole read-only subagent across `agent_core/agents/code_agent_prompt.md`, `agent_core/tool_definitions.py`, `agent_core/tool_impl/subagent.py`, `gateway/rpc/model.py`, and the Subagent LLM selector UI (`ComposerWrap.vue`, `panels.ts`, `SubagentToolCard.vue`).
 - Added MCP progress notifications and cancellation propagation to `pebble mcp` (`cli/src/mcp.rs`, `cli/src/ops.rs`, `tests/test_cli_e2e.py`): decoupled `stdin` reading from `tools/call` worker threads so incoming `notifications/cancelled`, `ping`, and `pebble_interrupt_session` requests are handled immediately during active `pebble_run_task` runs, emitted monotonic `notifications/progress` updates when `_meta.progressToken` is provided (tool start/complete, notices, throttled streaming updates, and 3s idle heartbeats), and propagated `notifications/cancelled` to gateway `session.interrupt` while suppressing the cancelled request's response per MCP spec.
 - Streamlined the Subagent UI (`frontend/src/components/ComposerWrap.vue`, `frontend/src/components/SubagentViewer.vue`, `frontend/src/styles/orbit.css`): removed the `Explore` / `Review` summary pills in the **Subagent LLM** popover header and removed the `subagent` title label and model badge from the **SubagentViewer** header bar.
 
